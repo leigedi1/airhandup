@@ -96,17 +96,28 @@ class AccountStore(context: Context) {
             val o = JSONObject(text)
             val token = o.optString("token")
             val userObj = o.optJSONObject("user")
+            val codesArr = o.optJSONArray("cloudCodes")
+            val codes = buildSet {
+                if (codesArr != null) {
+                    for (i in 0 until codesArr.length()) {
+                        val c = codesArr.optString(i).filter { it.isDigit() }
+                        if (c.isNotEmpty()) add(c)
+                    }
+                }
+            }
             AccountState(
                 token = token,
                 user = userObj?.let { AccountUser.parse(it) },
+                cloudCodes = codes,
             )
         }.getOrDefault(AccountState())
     }
 
-    private fun persist(token: String, user: AccountUser?) {
+    private fun persist(token: String, user: AccountUser?, cloudCodes: Set<String> = _flow.value.cloudCodes) {
         val o = JSONObject()
             .put("token", token)
             .put("user", user?.toJson() ?: JSONObject.NULL)
+            .put("cloudCodes", JSONArray(cloudCodes.toList()))
         JsonFile.write(file, o.toString())
         app.airhand.android.host.HostService.setAccountId(user?.id?.toString())
     }
@@ -276,6 +287,7 @@ class AccountStore(context: Context) {
                 }
             }
             _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap, cloudCodes = codeSet)
+            persist(_flow.value.token, _flow.value.user, codeSet)
         } finally {
             if (_flow.value.syncing) _flow.value = _flow.value.copy(syncing = false)
         }

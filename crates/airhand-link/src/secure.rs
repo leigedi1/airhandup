@@ -706,6 +706,7 @@ impl Initiator {
                 return Err(Problem::ApplicationUnavailable.into());
             }
             Some(Refusal::ExtensionUnavailable) => return Err(Problem::ExtensionUnavailable.into()),
+            Some(Refusal::HostBusy) => return Err(Problem::HostBusy.into()),
             Some(r) => bail!("the host refused the connection ({r:?})"),
         }
         // 确认（见 airhand_proto::handshake 的"确认"）：被控端解开它才算本机进来了，重放的握手消息走不到这一步
@@ -800,12 +801,14 @@ pub struct Responded {
     pub opener: Opener,
     pub intro: ControllerIntro,
     pub admission: Admission,
+    pub kick_others: bool,
 }
 
 pub struct ResponderParams<'a> {
     /// 本机的控制码（配对时算进 SPAKE2 的密码）
     pub code: u32,
     pub gate: &'a dyn Gate,
+    pub session_id: u64,
 }
 
 /// 被控端：回答控制端的握手（`init` 是 `ServerMsg::Incoming::init`，见 `airhand_proto::handshake`）。
@@ -971,6 +974,21 @@ where
         }
         _ => None,
     });
+    let mut kick_others = false;
+    let refused = if refused.is_none() && !matches!(intro.mode, SessionMode::DeviceAction(_)) {
+        match p
+            .gate
+            .try_admit(p.session_id, &secured.peer, intro.takeover_account.as_deref())
+        {
+            Ok(kick) => {
+                kick_others = kick;
+                None
+            }
+            Err(()) => Some(Refusal::HostBusy),
+        }
+    } else {
+        refused
+    };
     let verdict = HostVerdict {
         version: SESSION_VERSION,
         refused,
@@ -987,6 +1005,7 @@ where
             opener,
             intro,
             admission: admission.expect("checked above"),
+            kick_others,
         },
         stream,
     ))
@@ -1137,6 +1156,7 @@ mod tests {
         ResponderParams {
             code: 123_456,
             gate,
+            session_id: 0,
         }
     }
 

@@ -128,6 +128,7 @@ impl Problem {
                 | Problem::TerminalUnavailable
                 | Problem::ApplicationUnavailable
                 | Problem::ExtensionUnavailable
+                | Problem::HostBusy
         )
     }
 }

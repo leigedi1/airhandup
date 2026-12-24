@@ -416,23 +416,9 @@ where
     if admitted.admission == Admission::Known {
         info!(session_id, "a known controller connected");
     }
-    if !matches!(admitted.mode, SessionMode::DeviceAction(_)) {
-        match gate.try_admit(
-            session_id,
-            &admitted.key,
-            admitted.takeover_account.as_deref(),
-        ) {
-            Err(()) => {
-                info!(session_id, "single-controller mode active, rejecting additional controller");
-                io.out.send(&HostMsg::Bye(ByeReason::HostBusy))?;
-                return io.close(session_id, Ok(())).await;
-            }
-            Ok(true) => {
-                info!(session_id, "same-account takeover accepted, kicking previous controller(s)");
-                let _ = inc.takeover.send(session_id);
-            }
-            Ok(false) => {}
-        }
+    if admitted.kick_others {
+        info!(session_id, "same-account takeover accepted, kicking previous controller(s)");
+        let _ = inc.takeover.send(session_id);
     }
     let policy = gate.view_only();
     if let SessionMode::DeviceAction(action) = admitted.mode {

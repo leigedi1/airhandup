@@ -392,6 +392,8 @@ open_enum! {
         TerminalUnavailable = 2 => "terminalUnavailable",
         ApplicationUnavailable = 3 => "applicationUnavailable",
         ExtensionUnavailable = 4 => "extensionUnavailable",
+        /// 单设备独占控制已开启，对方设备正在被其他设备控制
+        HostBusy = 5 => "hostBusy",
     }
 }
 

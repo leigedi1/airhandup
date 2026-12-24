@@ -379,6 +379,7 @@ pub struct Admitted {
     pub mode: SessionMode,
     pub extension_position: Option<ExtensionPosition>,
     pub takeover_account: Option<String>,
+    pub kick_others: bool,
 }
 
 impl HostStreams {
@@ -403,6 +404,7 @@ impl HostStreams {
             ResponderParams {
                 code: inc.code,
                 gate,
+                session_id,
             },
         )
         .await?;
@@ -424,6 +426,7 @@ impl HostStreams {
             mode: r.intro.mode,
             extension_position: r.intro.extension_position,
             takeover_account: r.intro.takeover_account,
+            kick_others: r.kick_others,
         };
         info!(
             session_id,

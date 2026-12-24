@@ -48,6 +48,7 @@ export function validUsername(username: string): boolean {
 
 const TOKEN_KEY = "airhand.account.token";
 const USER_KEY = "airhand.account.user";
+const CLOUD_CODES_KEY = "airhand.account.cloudCodes";
 
 function getBaseUrl(): string {
   const raw = (import.meta as { env?: { AIRHAND_ACCOUNT_URL?: string } }).env?.AIRHAND_ACCOUNT_URL ?? "";
@@ -85,17 +86,29 @@ function loadUser(): AccountUser | null {
   }
 }
 
-function persistAuth(token: string, user: AccountUser | null) {
+function loadCloudCodes(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(CLOUD_CODES_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistAuth(token: string, user: AccountUser | null, cloudCodes?: string[]) {
+  const codes = cloudCodes ?? state.cloudCodes;
   try {
     if (token) globalThis.localStorage?.setItem(TOKEN_KEY, token);
     else globalThis.localStorage?.removeItem(TOKEN_KEY);
     if (user) globalThis.localStorage?.setItem(USER_KEY, JSON.stringify(user));
     else globalThis.localStorage?.removeItem(USER_KEY);
+    if (user) globalThis.localStorage?.setItem(CLOUD_CODES_KEY, JSON.stringify(codes));
+    else globalThis.localStorage?.removeItem(CLOUD_CODES_KEY);
   } catch {
     // ignore storage errors
   }
   if (isTauri()) {
-    const data = token && user ? JSON.stringify({ token, user }) : "";
+    const data = token && user ? JSON.stringify({ token, user, cloudCodes: codes }) : "";
     void invoke("account_save", { data }).catch(() => {});
     void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
   }
@@ -110,7 +123,7 @@ let state: AccountState = {
   lastSyncedAt: null,
   modalOpen: false,
   wallpapers: {},
-  cloudCodes: [],
+  cloudCodes: loadCloudCodes(),
 };
 
 export function canTakeoverCode(code: string): boolean {
@@ -168,9 +181,10 @@ export async function initAccount(): Promise<AccountUser | null> {
     try {
       const raw = await invoke<string>("account_load");
       if (raw) {
-        const parsed = JSON.parse(raw) as { token?: string; user?: AccountUser };
+        const parsed = JSON.parse(raw) as { token?: string; user?: AccountUser; cloudCodes?: string[] };
         if (parsed.token && parsed.user) {
-          emit({ token: parsed.token, user: parsed.user });
+          const codes = Array.isArray(parsed.cloudCodes) ? parsed.cloudCodes : state.cloudCodes;
+          emit({ token: parsed.token, user: parsed.user, cloudCodes: codes });
           void invoke("app_action", { action: { cmd: "setAccountId", id: String(parsed.user.id) } }).catch(() => {});
         }
       }
@@ -352,6 +366,7 @@ export async function syncWithAccount(
       if (d.wallpaper) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
     }
     emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers, cloudCodes });
+    persistAuth(state.token, state.user, cloudCodes);
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

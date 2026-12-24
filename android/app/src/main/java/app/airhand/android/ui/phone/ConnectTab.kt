@@ -270,11 +270,12 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             if (phase is RemoteSession.Phase.Failed) app.endSession(s)
             return@LaunchedEffect
         }
-        if (phase is RemoteSession.Phase.Failed) {
-            error = phase.reason
+        if (phase is RemoteSession.Phase.Failed || phase is RemoteSession.Phase.Ended) {
+            val reason = if (phase is RemoteSession.Phase.Failed) phase.reason else (phase as RemoteSession.Phase.Ended).reason
+            error = reason
             errorCode = s.code
-            if (phase.reason.needsPairing) askUser = PairingPrompt(s.code, phase.reason, s.mode, s.extension)
-            if (phase.reason.kind == "hostBusy" && app.account.flow.value.user != null &&
+            if (reason.needsPairing) askUser = PairingPrompt(s.code, reason, s.mode, s.extension)
+            if (reason.kind == "hostBusy" && app.account.flow.value.user != null &&
                 s.code.filter { it.isDigit() } in app.account.flow.value.cloudCodes
             ) {
                 takeoverPrompt = Triple(s.code, s.mode, s.extension)
