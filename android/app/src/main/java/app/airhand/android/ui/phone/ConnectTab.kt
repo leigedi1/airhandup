@@ -111,6 +111,7 @@ import app.airhand.android.core.OsKind
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
 import app.airhand.android.data.SavedDevice
+import app.airhand.android.data.SessionUiStyle
 import app.airhand.android.data.Settings
 import app.airhand.android.data.relay
 import app.airhand.android.data.selectRelay
@@ -205,6 +206,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var serverDetails by remember { mutableStateOf(false) }
     var accountDialog by remember { mutableStateOf(false) }
     var showCodeForm by rememberSaveable { mutableStateOf(devices.isEmpty()) }
+    var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var onlineExpanded by rememberSaveable { mutableStateOf(true) }
+    var offlineExpanded by rememberSaveable { mutableStateOf(true) }
     val accountState by app.account.flow.collectAsState()
     val hostState by HostState.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
@@ -372,7 +376,32 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         }
     }
 
-    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
+    val isUuHome = settings.homeUiStyle == SessionUiStyle.UU
+    val selectedDevice = if (isUuHome && selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
+
+    if (selectedDevice != null) {
+        val os = OsKind.of(selectedDevice.hostOs)
+        UuDeviceDetailScreen(
+            device = selectedDevice,
+            os = os,
+            online = presence[selectedDevice.code],
+            wallpaper = accountState.wallpapers["${selectedDevice.server.lowercase()}/${selectedDevice.code}"],
+            connecting = busyCode == selectedDevice.code || selectedDevice.code in connectingTerminals,
+            waiting = waitingCode == selectedDevice.code || selectedDevice.code in waitingTerminals,
+            error = if (errorCode == selectedDevice.code && code != selectedDevice.code) visibleError else null,
+            onBack = { selectedDeviceId = null },
+            onConnect = { mode -> go(selectedDevice.code, mode) },
+            onCancel = { cancel(selectedDevice.code) },
+            onAutoPrivacy = { app.devices.setAutoPrivacy(selectedDevice.id, it) },
+            onAutoHostMute = { app.devices.setAutoHostMute(selectedDevice.id, it) },
+            onRename = { renaming = selectedDevice },
+            onCopy = {
+                app.clipboard.write(Code.format(selectedDevice.code))
+                scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
+            },
+            onDelete = { deleting = selectedDevice; selectedDeviceId = null },
+        )
+    } else LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             FlowRow(
                 Modifier
@@ -625,29 +654,65 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         if (devices.isEmpty()) {
             item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
             item { EmptyDevices() }
-        }
-        items(sortedDevices, key = { it.id }) { d ->
-            val os = OsKind.of(d.hostOs)
-            DeviceRow(
-                d,
-                os = os,
-                online = presence[d.code],
-                connecting = busyCode == d.code || d.code in connectingTerminals,
-                actionPending = d.code in pendingActions,
-                waiting = waitingCode == d.code || d.code in waitingTerminals,
-                error = if (errorCode == d.code && code != d.code) visibleError else null,
-                onConnect = { mode -> go(d.code, mode) },
-                onAction = { confirming = d to it },
-                onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
-                onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
-                onCancel = { cancel(d.code) },
-                onRename = { renaming = d },
-                onCopy = {
-                    app.clipboard.write(Code.format(d.code))
-                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
-                },
-                onDelete = { deleting = d },
-            )
+        } else if (isUuHome) {
+            val onlineDevices = sortedDevices.filter { presence[it.code] == true }
+            val offlineDevices = sortedDevices.filter { presence[it.code] != true }
+            if (onlineDevices.isNotEmpty()) {
+                item(key = "uu-online-head") {
+                    UuSectionHeader("在线设备", onlineDevices.size, onlineExpanded) { onlineExpanded = !onlineExpanded }
+                }
+                if (onlineExpanded) {
+                    items(onlineDevices, key = { "uu-on-${it.id}" }) { d ->
+                        UuDeviceCard(
+                            device = d,
+                            os = OsKind.of(d.hostOs),
+                            online = true,
+                            wallpaper = accountState.wallpapers["${d.server.lowercase()}/${d.code}"],
+                            onClick = { selectedDeviceId = d.id },
+                        )
+                    }
+                }
+            }
+            if (offlineDevices.isNotEmpty()) {
+                item(key = "uu-offline-head") {
+                    UuSectionHeader("离线设备", offlineDevices.size, offlineExpanded) { offlineExpanded = !offlineExpanded }
+                }
+                if (offlineExpanded) {
+                    items(offlineDevices, key = { "uu-off-${it.id}" }) { d ->
+                        UuDeviceCard(
+                            device = d,
+                            os = OsKind.of(d.hostOs),
+                            online = false,
+                            wallpaper = accountState.wallpapers["${d.server.lowercase()}/${d.code}"],
+                            onClick = { selectedDeviceId = d.id },
+                        )
+                    }
+                }
+            }
+        } else {
+            items(sortedDevices, key = { it.id }) { d ->
+                val os = OsKind.of(d.hostOs)
+                DeviceRow(
+                    d,
+                    os = os,
+                    online = presence[d.code],
+                    connecting = busyCode == d.code || d.code in connectingTerminals,
+                    actionPending = d.code in pendingActions,
+                    waiting = waitingCode == d.code || d.code in waitingTerminals,
+                    error = if (errorCode == d.code && code != d.code) visibleError else null,
+                    onConnect = { mode -> go(d.code, mode) },
+                    onAction = { confirming = d to it },
+                    onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
+                    onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
+                    onCancel = { cancel(d.code) },
+                    onRename = { renaming = d },
+                    onCopy = {
+                        app.clipboard.write(Code.format(d.code))
+                        scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
+                    },
+                    onDelete = { deleting = d },
+                )
+            }
         }
     }
 
