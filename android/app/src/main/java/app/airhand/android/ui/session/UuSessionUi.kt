@@ -50,11 +50,14 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,7 +81,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.airhand.android.AirhandApp
 import app.airhand.android.controller.RemoteSession
+import app.airhand.android.core.Codec
 import app.airhand.android.core.OsKind
+import app.airhand.android.core.Preset
+import app.airhand.android.core.Quality
 import app.airhand.android.data.deviceKey
 import kotlin.math.roundToInt
 
@@ -86,6 +92,28 @@ private val UuBlue = Color(0xFF1677FF)
 private val UuBarBg = Color(0xE60B0D12)
 private val UuDrawerBg = Color(0xEC1B1F27)
 private val UuCardBg = Color(0xFF2B303A)
+private val UuTextSub = Color(0xFFB4BDCB)
+
+private val UuDarkColorScheme = darkColorScheme(
+    primary = UuBlue,
+    onPrimary = Color.White,
+    secondary = UuBlue,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF1E3A5F),
+    onSecondaryContainer = Color.White,
+    surface = UuDrawerBg,
+    onSurface = Color.White,
+    background = UuDrawerBg,
+    onBackground = Color.White,
+    surfaceVariant = UuCardBg,
+    onSurfaceVariant = UuTextSub,
+    surfaceContainer = UuCardBg,
+    surfaceContainerLow = Color(0xFF232832),
+    surfaceContainerHigh = Color(0xFF343B47),
+    surfaceContainerHighest = Color(0xFF3E4654),
+    outline = Color(0xFF4B5563),
+    outlineVariant = Color(0xFF374151),
+)
 
 /** 手机端右侧常驻工具栏（对标图一：操作 / 键盘 / 显示桌面 / 展示所有窗口） */
 @Composable
@@ -227,33 +255,52 @@ internal fun UuSessionMenu(
                     .fillMaxHeight()
                     .clickable(enabled = false) {},
             ) {
-                Surface(
-                    modifier = Modifier
-                        .width(if (isTablet) 316.dp else 296.dp)
-                        .fillMaxHeight(),
-                    color = UuDrawerBg,
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (subPage != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { subPage = null }) {
-                                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Color.White)
-                                }
-                                Text("返回", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.weight(1f))
-                                IconButton(onClick = onDismiss) {
-                                    Icon(Icons.Outlined.Close, "关闭", tint = Color(0xFFD1D5DB))
-                                }
-                            }
-                            renderSubPage(subPage!!)
-                        } else {
+                MaterialTheme(colorScheme = UuDarkColorScheme) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        Surface(
+                            modifier = Modifier
+                                .width(if (isTablet) 316.dp else 304.dp)
+                                .fillMaxHeight(),
+                            color = UuDrawerBg,
+                            contentColor = Color.White,
+                        ) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (subPage != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { subPage = null }) {
+                                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Color.White)
+                                        }
+                                        Text(
+                                            when (subPage) {
+                                                SessionPage.VIDEO -> "显示"
+                                                SessionPage.AUDIO -> "安全与声音"
+                                                SessionPage.MOUSE_TOUCH -> "外设与指针"
+                                                SessionPage.KEYBOARD -> "系统快捷操作"
+                                                SessionPage.CLIPBOARD -> "更多"
+                                                else -> "返回"
+                                            },
+                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        IconButton(onClick = onDismiss) {
+                                            Icon(Icons.Outlined.Close, "关闭", tint = Color(0xFFD1D5DB))
+                                        }
+                                    }
+                                    if (subPage == SessionPage.VIDEO) {
+                                        UuDisplaySubPage(session = session)
+                                    } else {
+                                        renderSubPage(subPage!!)
+                                    }
+                                } else {
                             // 顶部方块快捷按钮行（图二）
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -373,6 +420,7 @@ internal fun UuSessionMenu(
                         }
                     }
                 }
+                }
 
                 // 右侧快捷条（手机常驻、平板展开菜单时显示，对标图二/图六）
                 UuPhoneSideBar(
@@ -384,6 +432,7 @@ internal fun UuSessionMenu(
             }
         }
     }
+}
 }
 
 @Composable
@@ -440,5 +489,274 @@ private fun UuMenuRow(icon: ImageVector, title: String, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Text(title, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Color(0xFF9CA3AF))
+    }
+}
+
+@Composable
+private fun UuDisplaySubPage(session: RemoteSession) {
+    val app = AirhandApp.instance
+    val settings by app.settings.flow.collectAsState()
+    val quality by session.quality.collectAsState()
+    val displays by session.displays.collectAsState()
+    val currentDisplay by session.currentDisplay.collectAsState()
+    val encoder by session.encoder.collectAsState()
+    val hello by session.hello.collectAsState()
+    val hostCodecs = hello?.codecs ?: emptyList()
+    var customBitrateTab by remember { mutableStateOf(false) }
+
+    val updateQuality: (Quality) -> Unit = { q ->
+        session.setQuality(q)
+    }
+
+    val mbPerMin = (quality.kbps * 60.0 / 8.0 / 1024.0).coerceAtLeast(0.5)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("帧率与画面", color = UuTextSub, fontSize = 12.sp)
+
+        // 帧率分段选择器
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(UuCardBg)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(30, 60, 90, 120).forEach { fps ->
+                val active = quality.fps == fps
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) UuBlue else Color.Transparent)
+                        .clickable { updateQuality(quality.copy(fps = fps)) }
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "${fps}帧",
+                        color = if (active) Color.White else Color(0xFFD1D5DB),
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                    if (active) {
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            Modifier
+                                .width(14.dp)
+                                .height(2.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 预设画质 / 自定义码率
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(UuCardBg)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(Modifier.fillMaxWidth()) {
+                UuSegBtn("预设画质", !customBitrateTab, Modifier.weight(1f)) { customBitrateTab = false }
+                UuSegBtn("自定义码率", customBitrateTab, Modifier.weight(1f)) { customBitrateTab = true }
+            }
+            if (!customBitrateTab) {
+                val activePreset = Preset.match(quality)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Preset.entries.forEach { p ->
+                        val active = activePreset == p
+                        val label = when (p) {
+                            Preset.SAVER -> "省流"
+                            Preset.BALANCED -> "均衡"
+                            Preset.SMOOTH -> "流畅"
+                            Preset.HD -> "高清"
+                            Preset.NATIVE -> "原画"
+                        }
+                        val pq = p.quality(quality.codec)
+                        val sub = "${Quality.mbps(pq.kbps)}M"
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) UuBlue else Color.Transparent)
+                                .clickable { updateQuality(pq) }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) Color.White else Color(0xFFD1D5DB),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            Text(
+                                sub,
+                                color = if (active) Color(0xE6FFFFFF) else UuTextSub,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(2000 to "2M", 4000 to "4M", 8000 to "8M", 16000 to "16M", 30000 to "30M", 50000 to "50M").forEach { (kbps, text) ->
+                        val active = quality.kbps == kbps
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) UuBlue else Color.Transparent)
+                                .clickable { updateQuality(quality.copy(kbps = kbps)) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text,
+                                color = if (active) Color.White else Color(0xFFD1D5DB),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            "使用流量时，预估消耗：${String.format("%.0f", mbPerMin)} MB/分钟",
+            color = UuTextSub,
+            fontSize = 11.5.sp,
+        )
+
+        // 多显示屏与分辨率 / 编码
+        Text("多显示屏管理", color = UuTextSub, fontSize = 12.sp)
+        Surface(color = UuCardBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column {
+                displays.forEachIndexed { idx, d ->
+                    val active = d.index == currentDisplay
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { if (!active) session.selectDisplay(d.index) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, if (active) UuBlue else Color(0xFF6B7280), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (active) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(UuBlue))
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (d.name.isBlank()) "显示屏 ${idx + 1}" else d.name,
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${d.width}×${d.height}", color = UuTextSub, fontSize = 11.5.sp)
+                    }
+                    HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 14.dp))
+                }
+
+                // 分辨率
+                val resChoices = listOf(540, 720, 1080, 1440, 2160, 0)
+                val resLabel = if (quality.maxShort == 0) "原画" else "${quality.maxShort}p"
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val nextIdx = (resChoices.indexOf(quality.maxShort) + 1) % resChoices.size
+                            updateQuality(quality.copy(maxShort = resChoices[nextIdx]))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("分辨率", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Text(resLabel, color = Color(0xFF69B1FF), fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(18.dp))
+                }
+                HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 14.dp))
+
+                // 编码格式
+                val codecChoices = listOf<Codec?>(null) + hostCodecs.ifEmpty { listOf(Codec.H264, Codec.H265, Codec.AV1) }
+                val curCodec = Codec.fromWire(settings.codec)
+                val codecLabel = when (curCodec) {
+                    null -> "自动"
+                    Codec.H264 -> "H.264"
+                    Codec.H265 -> "H.265"
+                    Codec.AV1 -> "AV1"
+                    else -> curCodec.name
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val curIdx = codecChoices.indexOf(curCodec).coerceAtLeast(0)
+                            val next = codecChoices[(curIdx + 1) % codecChoices.size]
+                            session.setCodec(next)
+                            app.updateSettings { it.copy(codec = next?.wire ?: "") }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("编码格式", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Text(codecLabel, color = Color(0xFF69B1FF), fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        if (encoder != null) {
+            Text(
+                "正在使用 ${encoder!!.codec.name} ${encoder!!.width}×${encoder!!.height} (${if (encoder!!.hardware) "硬件" else "软件"})",
+                color = UuTextSub,
+                fontSize = 11.5.sp,
+            )
+        }
+
+        // 显示开关
+        Surface(color = UuCardBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("顶部显示状态信息", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.showStats,
+                        onCheckedChange = { on -> app.updateSettings { it.copy(showStats = on) } },
+                    )
+                }
+                HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 14.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("重力感应自动旋转", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.autoRotate,
+                        onCheckedChange = { on -> app.updateSettings { it.copy(autoRotate = on) } },
+                    )
+                }
+            }
+        }
     }
 }

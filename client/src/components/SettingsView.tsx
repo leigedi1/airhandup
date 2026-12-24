@@ -620,9 +620,17 @@ function HostPage({ host }: { host: HostState }) {
         </Group>
       )}
 
-      {(host.viewOnly != null || host.lockOnEnd !== null || host.remoteTerminal !== null || host.waylandMode || host.usbKeyboardMouse != null || host.virtualDisplayGpu != null || host.preventSleep !== null || awdl) && (
+      {(host.viewOnly != null || host.singleController !== null || host.lockOnEnd !== null || host.remoteTerminal !== null || host.waylandMode || host.usbKeyboardMouse != null || host.virtualDisplayGpu != null || host.preventSleep !== null || awdl) && (
         <Group title={t("settings.remote")}>
           {host.viewOnly != null && <AccessToggle viewOnly={host.viewOnly} />}
+          {host.singleController !== null && (
+            <ToggleRow
+              title={t("singleController.title")}
+              desc={t("singleController.hint")}
+              checked={host.singleController}
+              onChange={(on) => hostAction({ cmd: "setSingleController", on })}
+            />
+          )}
           {host.lockOnEnd !== null && (
             <ToggleRow
               title={t("lockOnEnd.title")}

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.automirrored.outlined.ScreenShare
@@ -280,6 +281,11 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             Toggle(Icons.Outlined.Visibility, stringResource(R.string.share_view_only),
                 stringResource(R.string.share_view_only_hint), settings.hostViewOnly) { on ->
                 app.updateSettings { it.copy(hostViewOnly = on) }
+            }
+            Toggle(Icons.Outlined.Lock, "单设备独占控制",
+                "开启后同时仅允许一台设备控制本机（无论电脑或手机）；关闭后允许多个设备同时控制", settings.singleController) { on ->
+                app.updateSettings { it.copy(singleController = on) }
+                HostService.setSingleController(on)
             }
         }
         SectionTitle(stringResource(R.string.permissions))

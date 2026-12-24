@@ -59,6 +59,9 @@ pub struct HostConfig {
     /// 与系统无障碍权限独立的本机策略。iOS 始终只能观看。
     #[serde(default)]
     pub view_only: bool,
+    /// 单设备独占控制：默认开启，开启后同时仅允许一台设备控制本机。
+    #[serde(default = "default_true")]
+    pub single_controller: bool,
     /// 能接收多点触摸（Android 8+ 的连续手势）
     #[serde(default)]
     pub touch: bool,
@@ -76,6 +79,10 @@ pub struct HostConfig {
 
 fn default_platform() -> Platform {
     Platform::Android
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -99,6 +106,7 @@ pub enum Op {
     /// 无障碍服务开关变了
     Permissions { input: bool },
     ViewOnly { on: bool },
+    SingleController { on: bool },
     /// 屏幕采集失败（`None` 表示恢复了）
     Capture { failure: Option<String> },
     /// 声音采集失败（`None` 表示恢复了）
@@ -139,6 +147,7 @@ pub(crate) struct Shared {
     pub broadcast: broadcast::Sender<Encoded>,
     controllers: Mutex<Vec<ControllerView>>,
     view_only: watch::Sender<bool>,
+    single_controller: std::sync::atomic::AtomicBool,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
     pairing: Pairing,
     /// 本机的端到端加密身份
@@ -240,6 +249,14 @@ impl Gate for Shared {
         // Account-based device management: auto-admit controllers without first-time pairing code.
         true
     }
+
+    fn can_admit(&self, key: &PublicKey) -> bool {
+        if !self.single_controller.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        let me = hex(key);
+        !self.controllers.lock().unwrap().iter().any(|c| c.key != me)
+    }
 }
 
 pub struct Host {
@@ -277,6 +294,7 @@ impl Host {
             broadcast,
             controllers: Mutex::default(),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
+            single_controller: std::sync::atomic::AtomicBool::new(cfg.single_controller),
             pairing,
             identity,
             files: Mutex::default(),
@@ -348,6 +366,10 @@ impl Host {
                 if sh.info.lock().unwrap().platform != Platform::Ios {
                     sh.view_only.send_replace(on);
                 }
+            }
+            Op::SingleController { on } => {
+                sh.single_controller
+                    .store(on, std::sync::atomic::Ordering::Relaxed);
             }
             Op::Permissions { input } => {
                 let mut info = sh.info.lock().unwrap();

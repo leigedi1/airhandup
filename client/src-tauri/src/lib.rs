@@ -167,6 +167,17 @@ impl Hosting {
         }
     }
 
+    fn set_single_controller(&self, hub: &StatusHub, on: bool) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                std::thread::spawn(move || host::set_single_controller(&hub, on));
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetSingleController { on }),
+        }
+    }
+
     /// 托盘菜单里切换"允许远程终端"（见 `host::terminal`）。`hub`：本进程里的被控端用的状态（就是托盘的）
     fn set_remote_terminal(&self, hub: &StatusHub, on: bool) {
         match self {
@@ -530,6 +541,9 @@ enum Action {
     SetLockOnEnd {
         on: bool,
     },
+    SetSingleController {
+        on: bool,
+    },
     SetViewOnly {
         on: bool,
     },
@@ -620,6 +634,11 @@ fn do_action(app: &AppHandle, action: Action) {
         Action::SetLockOnEnd { on } => {
             if let Some(h) = &state.services.lock().unwrap().host {
                 h.set_lock_on_end(&state.hub, on);
+            }
+        }
+        Action::SetSingleController { on } => {
+            if let Some(h) = &state.services.lock().unwrap().host {
+                h.set_single_controller(&state.hub, on);
             }
         }
         Action::SetViewOnly { on } => {

@@ -48,7 +48,7 @@ function Label({ text, hint, htmlFor }: { text: string; hint?: string; htmlFor?:
  * （光标怎么显示在工具栏的鼠标菜单里，见 SessionView）。
  * 标题与底部的编码器信息固定，中间放不下时滚动（高度上限见 Popover 的 --pop-max-h）
  */
-export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
+export function QualityPanel({ s, onClose, inline }: { s: RemoteSession; onClose: () => void; inline?: boolean }) {
   const t = useT();
   useSession(s);
   const decoders = useStore((st) => s.nativeAvailable ? st.decoders : st.webDecoders);
@@ -75,8 +75,8 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
       size: `${s.encoder.width}×${s.encoder.height}`,
     });
 
-  return (
-    <Popover className="quality-panel" onClose={onClose}>
+  const inner = (
+    <>
       <div className="qp-head pop-title">{t("quality.title")}</div>
 
       <div className="qp-body">
@@ -183,6 +183,15 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
           {encoderLine}
         </div>
       )}
+    </>
+  );
+
+  if (inline) {
+    return <div className="quality-panel inline">{inner}</div>;
+  }
+  return (
+    <Popover className="quality-panel" onClose={onClose}>
+      {inner}
     </Popover>
   );
 }

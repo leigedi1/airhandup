@@ -134,6 +134,25 @@ pub(crate) fn set_lock_on_end(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.lock_on_end = Some(on));
 }
 
+static SINGLE_CONTROLLER: std::sync::LazyLock<std::sync::atomic::AtomicBool> =
+    std::sync::LazyLock::new(|| std::sync::atomic::AtomicBool::new(config::settings().single_controller));
+
+pub(crate) fn single_controller() -> bool {
+    SINGLE_CONTROLLER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_single_controller(hub: &StatusHub, on: bool) {
+    match config::save_single_controller(on) {
+        Ok(()) => {
+            SINGLE_CONTROLLER.store(on, std::sync::atomic::Ordering::Relaxed);
+            info!(on, "single-controller mode changed");
+        }
+        Err(e) => warn!("can't change single-controller mode: {e:#}"),
+    }
+    let cur = single_controller();
+    hub.send_modify(|s| s.host.single_controller = Some(cur));
+}
+
 /// 同时控制桌面的会话共用键鼠。只在创建新的一套时读取，不在改设置时插拔设备。
 #[cfg(windows)]
 static USB_KEYBOARD_MOUSE: std::sync::LazyLock<Mutex<bool>> =
@@ -223,6 +242,7 @@ impl HostService {
     pub fn start(hub: StatusHub, code: HostCode) -> Self {
         clock::init();
         let lock_on_end = Some(ending::lock_on_end());
+        let single_controller = Some(single_controller());
         // 不自动睡眠只有 macOS 有（菜单里只在知道现在的设置时显示）
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
         let remote_terminal = Some(terminal::allowed());
@@ -241,12 +261,14 @@ impl HostService {
         let privacy_settings = None;
         hub.send_if_modified(|s| {
             let changed = s.host.lock_on_end != lock_on_end
+                || s.host.single_controller != single_controller
                 || s.host.prevent_sleep != prevent_sleep
                 || s.host.remote_terminal != remote_terminal
                 || s.host.usb_keyboard_mouse != usb_keyboard_mouse
                 || s.host.virtual_display_gpu != virtual_display_gpu
                 || s.host.privacy_settings != privacy_settings;
             s.host.lock_on_end = lock_on_end;
+            s.host.single_controller = single_controller;
             s.host.prevent_sleep = prevent_sleep;
             s.host.remote_terminal = remote_terminal;
             s.host.usb_keyboard_mouse = usb_keyboard_mouse;
@@ -397,11 +419,13 @@ impl HostEvents for TrayStatus {
     }
 
     fn ended(&self, session_id: u64) {
+        self.gate.ended(session_id);
         self.hub
             .send_modify(|s| s.host.controllers.retain(|c| c.session_id != session_id));
     }
 
     fn offline(&self) {
+        self.gate.offline();
         self.hub.send_modify(|s| {
             s.host.code = None;
             s.host.controllers.clear();

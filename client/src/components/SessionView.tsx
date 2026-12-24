@@ -480,7 +480,7 @@ function ControlCenter({
   return (
     <div className="uu-cc-menu-wrap" ref={panelRef} role="dialog" aria-label={t("uu.controlCenter")}>
       {sub && (
-        <div className="uu-cc-submenu">
+        <div className={`uu-cc-submenu${sub === "quality" ? " wide" : ""}`}>
           {sub === "display" && (
             <div className="uu-cc-display">
               {!s.extension && s.displays.length > 1 && (
@@ -592,7 +592,7 @@ function ControlCenter({
             </div>
           )}
 
-          {sub === "quality" && <QualityPanel s={s} onClose={onClose} />}
+          {sub === "quality" && <QualityPanel s={s} onClose={onClose} inline />}
 
           {sub === "window" && (
             <div className="uu-cc-section">

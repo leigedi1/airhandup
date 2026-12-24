@@ -247,6 +247,7 @@ export interface HostState {
   /** 开机 / 登录时自动启动。note（macOS）：notInstalled = 先拖进"应用程序"文件夹，needsApproval = 要在系统设置里允许 */
   autostart: { on: boolean; enabled: boolean; note: "notInstalled" | "needsApproval" | null } | null;
   lockOnEnd: boolean | null;
+  singleController: boolean | null;
   remoteTerminal: boolean | null;
   /** 本机强制仅观看；旧版服务未提供此设置。 */
   viewOnly: boolean | null;
@@ -286,6 +287,7 @@ export type HostAction =
   | { cmd: "newPairing" }
   | { cmd: "forgetPaired" }
   | { cmd: "setLockOnEnd"; on: boolean }
+  | { cmd: "setSingleController"; on: boolean }
   | { cmd: "setRemoteTerminal"; on: boolean }
   | { cmd: "setViewOnly"; on: boolean }
   | { cmd: "setWaylandMode"; mode: NonNullable<HostState["waylandMode"]> }

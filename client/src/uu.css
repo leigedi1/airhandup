@@ -1978,6 +1978,18 @@
   box-shadow: var(--shadow);
   padding: 8px;
 }
+.uu-cc-submenu.wide {
+  width: 328px;
+}
+.uu-cc-submenu .quality-panel.inline {
+  position: static;
+  width: 100%;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 4px;
+}
 
 
 /* ───────────────────────── Signal Stats Popover & Submenu Polish ───────────────────────── */

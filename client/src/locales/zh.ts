@@ -167,6 +167,8 @@ export default {
   "autostart.notInstalled": "先把 Airhand 拖进“应用程序”文件夹",
   "autostart.needsApproval": "要在系统设置里允许：点开关打开系统设置",
   "settings.remote": "远程访问",
+  "singleController.title": "单设备独占控制",
+  "singleController.hint": "开启后，本机同时仅允许一台设备连接控制（无论电脑或手机）；关闭后允许多个设备同时控制",
   "lockOnEnd.title": "结束远程后锁屏",
   "lockOnEnd.hint": "控制端断开后锁定这台电脑（断线的话等它重连 30 秒），防窥模式也随之退出",
   "usbKeyboardMouse.title": "优先使用 USB HID 键鼠",

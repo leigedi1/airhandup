@@ -120,6 +120,9 @@ pub enum ToAgent {
     SetLockOnEnd {
         on: bool,
     },
+    SetSingleController {
+        on: bool,
+    },
     /// 托盘菜单里的"允许远程终端"（见 `crate::host::terminal`）：写进 config.toml，马上生效
     SetRemoteTerminal {
         on: bool,
@@ -425,6 +428,11 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
             let hub = hub.clone();
             let _ =
                 tokio::task::spawn_blocking(move || crate::host::set_lock_on_end(&hub, on)).await;
+        }
+        ToAgent::SetSingleController { on } => {
+            let hub = hub.clone();
+            let _ = tokio::task::spawn_blocking(move || crate::host::set_single_controller(&hub, on))
+                .await;
         }
         ToAgent::SetViewOnly { on } => {
             let gate = agent.gate.clone();

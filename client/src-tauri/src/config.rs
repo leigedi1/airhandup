@@ -197,6 +197,8 @@ pub struct Settings {
     /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在设置 → 本机里切换时写入
     /// （[`save_lock_on_end`]，马上生效，不用重新启动）
     pub lock_on_end: bool,
+    /// 单设备独占控制（`single_controller`，默认 true）：同时仅允许一台设备连接控制本机
+    pub single_controller: bool,
     /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_remote_terminal`]，马上生效）
     pub remote_terminal: bool,
@@ -251,6 +253,7 @@ impl Default for Settings {
             #[cfg(windows)]
             virtual_display_gpu: None,
             lock_on_end: false,
+            single_controller: true,
             remote_terminal: true,
             host_view_only: false,
             terminal_shell: None,
@@ -399,6 +402,9 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("lock_on_end").and_then(|v| v.as_bool()) {
         s.lock_on_end = v;
+    }
+    if let Some(v) = doc.get("single_controller").and_then(|v| v.as_bool()) {
+        s.single_controller = v;
     }
     if let Some(v) = doc.get("remote_terminal").and_then(|v| v.as_bool()) {
         s.remote_terminal = v;
@@ -958,6 +964,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(on) = old.get("lock_on_end").and_then(Item::as_bool) {
         put_lock_on_end(&mut doc, on);
     }
+    if let Some(on) = old.get("single_controller").and_then(Item::as_bool) {
+        put_single_controller(&mut doc, on);
+    }
     if let Some(on) = old.get("remote_terminal").and_then(Item::as_bool) {
         put_remote_terminal(&mut doc, on);
     }
@@ -1434,6 +1443,22 @@ pub fn save_lock_on_end(on: bool) -> Result<()> {
         put_lock_on_end(doc, on);
         Ok(())
     })
+}
+
+pub fn save_single_controller(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_single_controller(doc, on);
+        Ok(())
+    })
+}
+
+fn put_single_controller(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "single_controller", toml_edit::value(on), || {
+        tr!(
+            "# 单设备独占控制：开启后同时仅允许一台设备连接控制本机（默认开启）。\n",
+            "# Single-controller mode: allow only one controller at a time when enabled (default on).\n"
+        )
+    });
 }
 
 /// 写入 `lock_on_end`（模板里没有：默认不锁屏。加上时带一段说明）

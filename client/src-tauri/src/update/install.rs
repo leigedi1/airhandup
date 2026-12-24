@@ -143,10 +143,7 @@ pub(super) fn releases(
     channel: Channel,
     proxy: &str,
 ) -> Result<Vec<GhRelease>, String> {
-    let url = match channel {
-        Channel::Stable => format!("https://api.github.com/repos/{repo}/releases/latest"),
-        Channel::Prerelease => format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
-    };
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
     let resp = agent
         .get(format!("{proxy}{url}"))
         .header("Accept", "application/vnd.github+json")
@@ -166,10 +163,7 @@ pub(super) fn releases(
         .limit(8 << 20)
         .read_to_string()
         .map_err(describe)?;
-    let parsed = match channel {
-        Channel::Stable => serde_json::from_str::<GhRelease>(&text).map(|r| vec![r]),
-        Channel::Prerelease => serde_json::from_str::<Vec<GhRelease>>(&text),
-    };
+    let parsed = serde_json::from_str::<Vec<GhRelease>>(&text);
     parsed.map_err(|e| format!("unexpected answer from GitHub: {e}"))
 }
 

@@ -53,6 +53,8 @@ pub struct HostStatus {
     /// 托盘还没连上服务里的被控端、服务里的被控端是旧版本），托盘里不显示这一项
     #[serde(default)]
     pub lock_on_end: Option<bool>,
+    #[serde(default)]
+    pub single_controller: Option<bool>,
     /// 不自动睡眠（macOS，菜单栏图标的菜单里切换，见 `host::power`）。`None`：这个平台没有这一项（Windows、Linux）、
     /// 被控端还没启动，菜单里不显示这一项
     #[serde(default)]
@@ -103,6 +105,7 @@ impl Default for HostStatus {
             pairing_locked: false,
             paired: 0,
             lock_on_end: None,
+            single_controller: None,
             prevent_sleep: None,
             remote_terminal: None,
             view_only: None,
@@ -174,6 +177,7 @@ pub struct HostView {
     /// 开机 / 登录时自动启动。`None`：这里没有这一项（Linux、调试构建）
     pub autostart: Option<AutostartView>,
     pub lock_on_end: Option<bool>,
+    pub single_controller: Option<bool>,
     pub remote_terminal: Option<bool>,
     pub view_only: Option<bool>,
     #[cfg(target_os = "linux")]
@@ -278,6 +282,7 @@ impl HostView {
                 .collect(),
             autostart: autostart(st),
             lock_on_end: h.lock_on_end,
+            single_controller: h.single_controller,
             remote_terminal: h.remote_terminal,
             view_only: h.view_only,
             #[cfg(target_os = "linux")]

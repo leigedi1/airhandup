@@ -23,6 +23,7 @@ pub struct DesktopGate {
     identity: Identity,
     pairing: Pairing,
     hub: StatusHub,
+    active_keys: std::sync::Mutex<std::collections::HashMap<u64, PublicKey>>,
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -76,6 +77,7 @@ impl DesktopGate {
             identity,
             pairing,
             hub,
+            active_keys: std::sync::Mutex::default(),
         })
     }
 
@@ -124,6 +126,10 @@ impl DesktopGate {
 
     /// 会话已经通过认证并开始：只显示加密握手中确认过的名称。服务器的 Incoming 不发布到列表。
     pub fn admitted(&self, session_id: u64, ip: std::net::IpAddr, a: &Admitted) {
+        self.active_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id, a.key);
         self.hub.send_modify(|s| {
             s.host.controllers.push(crate::status::Controller {
                 session_id,
@@ -138,6 +144,19 @@ impl DesktopGate {
                 view_only: a.mode == airhand_proto::handshake::SessionMode::ViewOnly,
             });
         });
+    }
+    pub fn ended(&self, session_id: u64) {
+        self.active_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&session_id);
+    }
+
+    pub fn offline(&self) {
+        self.active_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -157,6 +176,18 @@ impl Gate for DesktopGate {
     fn is_known(&self, _key: &PublicKey) -> bool {
         // Account-based device management: auto-admit controllers without first-time pairing code.
         true
+    }
+
+    fn can_admit(&self, key: &PublicKey) -> bool {
+        if !super::single_controller() {
+            return true;
+        }
+        !self
+            .active_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|k| k != key)
     }
 
     /// 远程终端：本机用户没关掉就提供（见 `host::terminal`）

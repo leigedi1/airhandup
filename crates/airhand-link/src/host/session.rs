@@ -415,6 +415,11 @@ where
     if admitted.admission == Admission::Known {
         info!(session_id, "a known controller connected");
     }
+    if !matches!(admitted.mode, SessionMode::DeviceAction(_)) && !gate.can_admit(&admitted.key) {
+        info!(session_id, "single-controller mode active, rejecting additional controller");
+        io.out.send(&HostMsg::Bye(ByeReason::Kicked))?;
+        return io.close(session_id, Ok(())).await;
+    }
     let policy = gate.view_only();
     if let SessionMode::DeviceAction(action) = admitted.mode {
         // IK 的第一条消息可被重放：必须先解开本次握手的确认，再检查本机是否已经断开或撤销配对。
