@@ -76,6 +76,15 @@ enum class ScaleMode(val id: String) {
     }
 }
 
+/** 远程会话时的菜单风格：UU 风格（默认）/ 原版侧栏 */
+enum class SessionUiStyle(val id: String) {
+    UU("uu"), CLASSIC("classic");
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: UU
+    }
+}
+
 /** 外接鼠标滚轮怎么换算：自适应（慢滚一格只走一半、连着快滚加速到两倍，贴近 macOS 的手感）/ 固定（每格一样远） */
 enum class WheelMode(val id: String) {
     ADAPTIVE("adaptive"), LINEAR("linear");
@@ -122,6 +131,8 @@ data class Settings(
     val autoRotate: Boolean = true,
     /** 双击侧边线直接呼出或收起虚拟键盘（单击仍打开菜单） */
     val doubleTapKeyboard: Boolean = false,
+    /** 远程控制菜单风格：UU 风格 / 原版侧栏 */
+    val sessionUiStyle: SessionUiStyle = SessionUiStyle.UU,
     /**
      * 对方把光标画进了画面里时（拖动、缩放窗口等）也画本机的光标：跟手，只是和画面里的那个一起有两个。
      * 关掉时只看画面里的（见 [app.airhand.android.ui.session.RemoteView]）
@@ -199,6 +210,7 @@ data class Settings(
         .put("showStats", showStats)
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
+        .put("sessionUiStyle", sessionUiStyle.id)
         .put("localCursor", localCursor)
         .put("reverseWheel", reverseWheel)
         .put("wheelSpeed", wheelSpeed)
@@ -263,6 +275,7 @@ data class Settings(
                 showStats = o.optBoolean("showStats", d.showStats),
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
+                sessionUiStyle = SessionUiStyle.of(o.optString("sessionUiStyle", d.sessionUiStyle.id)),
                 localCursor = o.optBoolean("localCursor", d.localCursor),
                 reverseWheel = o.optBoolean("reverseWheel", d.reverseWheel),
                 wheelSpeed = o.optInt("wheelSpeed", d.wheelSpeed).takeIf { it in WHEEL_SPEED_MIN..WHEEL_SPEED_MAX } ?: d.wheelSpeed,

@@ -23,14 +23,30 @@ val appVersionCode: Int = run {
     major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + suffix
 }
 
-/** 构建参数：先找 Gradle 属性（-Pairhand.server=...），再找环境变量（AIRHAND_SERVER） */
+/** 从仓库根目录 .env（git-ignored）读取默认值，避免把服务器地址写进受跟踪文件 */
+val rootEnv: Map<String, String> by lazy {
+    val f = rootProject.file("../.env")
+    if (!f.exists()) emptyMap()
+    else f.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && '=' in it }
+        .associate {
+            val k = it.substringBefore('=').trim()
+            val v = it.substringAfter('=').trim()
+            k to v
+        }
+}
+
+/** 构建参数：先找 Gradle 属性（-Pairhand.server=...），再找环境变量（AIRHAND_SERVER），最后回退到根目录 .env */
 fun setting(prop: String, env: String): String? =
     (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: rootEnv[env]?.takeIf { it.isNotBlank() }
 
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
 val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "127.0.0.1:4433"
 val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
+val defaultAccountUrl = setting("airhand.accountUrl", "AIRHAND_ACCOUNT_URL")?.trim() ?: ""
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
@@ -44,6 +60,7 @@ run {
 // 自动更新从哪个 GitHub 仓库的 Releases 取新版本（owner/repo，见 core/Update.kt）。发布流程设成仓库自己；
 // 没有设置时不检查更新：发布的 APK 里编译进去的是发布者的中转服务器，自己部署服务器的不该被它替换
 val updateRepo = setting("airhand.updateRepo", "AIRHAND_UPDATE_REPO")?.trim() ?: ""
+val updateUrl = setting("airhand.updateUrl", "AIRHAND_UPDATE_URL")?.trim() ?: ""
 require(updateRepo.isEmpty() || Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(updateRepo)) {
     "AIRHAND_UPDATE_REPO must be a GitHub repository like sqlpxc/airhand, got $updateRepo"
 }
@@ -64,7 +81,18 @@ android {
     compileSdk {
         version = release(36) { minorApiLevel = 1 }
     }
-    ndkVersion = "27.2.12479018"
+    ndkVersion = run {
+        val sdk = setting("sdk.dir", "ANDROID_HOME") ?: "D:/SOFT/appCache/programTools/androidSdk"
+        val ndkRoot = file("$sdk/ndk")
+        when {
+            file("$sdk/ndk/27.2.12479018").exists() -> "27.2.12479018"
+            ndkRoot.exists() -> ndkRoot.listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith("27.") }
+                ?.map { it.name }
+                ?.maxOrNull() ?: "27.2.12479018"
+            else -> "27.2.12479018"
+        }
+    }
 
     defaultConfig {
         applicationId = "app.airhand.android"
@@ -74,7 +102,9 @@ android {
         versionName = appVersion
         buildConfigField("String", "DEFAULT_SERVER", "\"${defaultServer.replace("\"", "")}\"")
         buildConfigField("String", "DEFAULT_SERVER_FP", "\"${defaultFingerprint.trim()}\"")
+        buildConfigField("String", "DEFAULT_ACCOUNT_URL", "\"${defaultAccountUrl.replace("\"", "")}\"")
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
+        buildConfigField("String", "UPDATE_URL", "\"${updateUrl.replace("\"", "")}\"")
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
         ndk { abiFilters += rustAbis }
     }

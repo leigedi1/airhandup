@@ -240,7 +240,7 @@ internal fun SessionMenu(
         BackHandler(enabled = tab != SessionTab.QUICK) { selected = SessionTab.QUICK }
         val rail = @Composable {
             Column(
-                Modifier.fillMaxHeight().width(64.dp).background(Color.White.copy(alpha = 0.055f)).padding(4.dp),
+                Modifier.fillMaxHeight().width(58.dp).background(Color(0xFF0E1117)).padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
@@ -279,11 +279,11 @@ internal fun SessionMenu(
 
 @Composable
 private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val highlight = if (selected) Modifier
-        .background(Brush.linearGradient(listOf(Brand.c1.copy(alpha = 0.6f), Brand.c2.copy(alpha = 0.52f), Brand.c3.copy(alpha = 0.28f))))
-        .border(1.dp, Color.White.copy(alpha = 0.22f), shape) else Modifier
-    val tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+        .background(Color(0xFF1677FF).copy(alpha = 0.24f))
+        .border(1.dp, Color(0xFF4096FF).copy(alpha = 0.65f), shape) else Modifier
+    val tint = if (selected) Color(0xFF69B1FF) else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier.fillMaxWidth().clip(shape).then(highlight)
             .selectable(selected, role = Role.Tab, onClick = onClick)
@@ -360,20 +360,20 @@ internal fun GlassSidePanel(
             onDispose { }
         }
         val colors = MaterialTheme.colorScheme.copy(
-            primary = Color(0xFFACD6FF), onPrimary = Color(0xFF112342),
-            onSurface = Color(0xFFF5F8FF), onSurfaceVariant = Color(0xFFCAD3E5),
-            outline = Color(0x66D6E5FF), outlineVariant = Color(0x2ED6E5FF),
-            error = Color(0xFFFF9EA6),
+            primary = Color(0xFF4096FF), onPrimary = Color.White,
+            onSurface = Color(0xFFF3F4F6), onSurfaceVariant = Color(0xFFA9B2C0),
+            outline = Color(0x44FFFFFF), outlineVariant = Color(0x1EFFFFFF),
+            error = Color(0xFFFF7875),
         )
         val dismiss by rememberUpdatedState(onDismiss)
         BoxWithConstraints {
-            val shape = RoundedCornerShape(radius)
+            val shape = RoundedCornerShape(20.dp)
             val height = (maxHeight - 16.dp).coerceIn(0.dp, 552.dp)
             Box(
-                Modifier.size((maxWidth - 36.dp).coerceIn(0.dp, 440.dp), height)
+                Modifier.size((maxWidth - 36.dp).coerceIn(0.dp, 420.dp), height)
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xDA27324B), Color(0xCF0E1525), Color(0xD21B2041))))
-                    .border(1.dp, Brush.linearGradient(listOf(Color(0x7FFFFFFF), Color(0x22FFFFFF), Color(0x55ACCFFF))), shape)
+                    .background(Color(0xEB141820))
+                    .border(1.dp, Color(0x22FFFFFF), shape)
                     .pointerInput(right) {
                         var outward = 0f
                         detectHorizontalDragGestures(

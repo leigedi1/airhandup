@@ -28,3 +28,54 @@ export function normalizeFingerprint(value: string): string | null {
   const hex = value.replace(/[:\s]/g, "").toLowerCase();
   return hex.length === 0 || hex.length === 64 ? hex : null;
 }
+
+export const DEFAULT_RELAY_PORT = 4433;
+
+/**
+ * 智能解析中转服务器输入：
+ * - 支持裸域名/IP（自动补 `:4433`）
+ * - 支持 `udp://`、`airhand://`、`http(s)://` 前缀与末尾 `/`
+ * - 支持 `host:port#fingerprint` 分享格式
+ * - 支持从服务器日志直接粘贴（空白分隔或带冒号的 64 位 SHA-256 指纹）
+ */
+export function parseRelayInput(raw: string): { server: string; fingerprint: string } | null {
+  const input = raw.trim();
+  if (!input) return null;
+
+  let addrPart = input;
+  let fpPart = "";
+
+  const hashIdx = input.indexOf("#");
+  if (hashIdx >= 0) {
+    addrPart = input.slice(0, hashIdx).trim();
+    fpPart = input.slice(hashIdx + 1).trim();
+  } else {
+    const parts = input.split(/\s+/).filter(Boolean);
+    if (parts.length > 1) {
+      addrPart = parts[0];
+      fpPart = parts.slice(1).join("");
+    }
+  }
+
+  // 去掉常见协议头和末尾斜杠
+  addrPart = addrPart.replace(/^(?:udp|airhand|https?):\/\//i, "").replace(/\/+$/, "").trim();
+  if (!addrPart) return null;
+
+  // 若未带端口则默认补 :4433
+  let server = addrPart;
+  if (addrPart.startsWith("[") && addrPart.endsWith("]")) {
+    server = `${addrPart}:${DEFAULT_RELAY_PORT}`;
+  } else if (!addrPart.includes(":")) {
+    server = `${addrPart}:${DEFAULT_RELAY_PORT}`;
+  }
+
+  if (!validServer(server)) return null;
+  const fingerprint = normalizeFingerprint(fpPart);
+  if (fingerprint === null) return null;
+  return { server, fingerprint };
+}
+
+/** 格式化为一键分享字符串：`host:port#fingerprint` 或 `host:port` */
+export function formatRelayShare(server: string, fingerprint: string): string {
+  return fingerprint ? `${server}#${fingerprint}` : server;
+}

@@ -17,6 +17,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.airhand.android.controller.ControllerClient
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.controller.TerminalSession
+import app.airhand.android.core.AccountStore
 import app.airhand.android.core.CrashLog
 import app.airhand.android.core.ExtensionResolution
 import app.airhand.android.core.Native
@@ -61,6 +62,10 @@ class AirhandApp : Application() {
     lateinit var clipboard: Clipboard
         private set
 
+    /** 账户与云端设备同步 */
+    lateinit var account: AccountStore
+        private set
+
     /** 自动更新（见 core/Update.kt） */
     lateinit var updater: Updater
         private set
@@ -93,6 +98,7 @@ class AirhandApp : Application() {
         shortcuts = ShortcutStore(this)
         controller = selectedController()
         clipboard = Clipboard(this)
+        account = AccountStore(this)
         updater = Updater(this, settings)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

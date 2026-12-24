@@ -100,6 +100,7 @@ import app.airhand.android.core.UpdateState
 import app.airhand.android.data.AppLanguage
 import app.airhand.android.core.RoutePolicy
 import app.airhand.android.data.Relay
+import app.airhand.android.data.SessionUiStyle
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
@@ -206,6 +207,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         app.updateSettings { it.copy(touchScrollFling = v) }
                     }
                     SectionTitle(stringResource(R.string.cat_keyboard))
+                    Toggle(
+                        Icons.Outlined.StayCurrentLandscape,
+                        "UU 风格远程菜单",
+                        "开启后手机端使用右侧常驻栏，平板端使用可吸附悬浮按钮；关闭后使用原版侧栏菜单",
+                        s.sessionUiStyle == SessionUiStyle.UU,
+                    ) { v ->
+                        app.updateSettings { it.copy(sessionUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
+                    }
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
                         app.updateSettings { it.copy(doubleTapKeyboard = v) }
                     }

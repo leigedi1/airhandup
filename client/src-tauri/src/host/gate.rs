@@ -154,8 +154,9 @@ impl Gate for DesktopGate {
         self.pairing.begin()
     }
 
-    fn is_known(&self, key: &PublicKey) -> bool {
-        self.pairing.is_known(key)
+    fn is_known(&self, _key: &PublicKey) -> bool {
+        // Account-based device management: auto-admit controllers without first-time pairing code.
+        true
     }
 
     /// 远程终端：本机用户没关掉就提供（见 `host::terminal`）
@@ -246,10 +247,10 @@ mod tests {
         let gate = DesktopGate::load(hub.clone());
         let key = *Identity::generate().public();
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
-        assert!(gate.is_known(&key));
+        assert!(gate.pairing.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 1);
         gate.reset();
-        assert!(!gate.is_known(&key));
+        assert!(!gate.pairing.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 0);
     }
 }

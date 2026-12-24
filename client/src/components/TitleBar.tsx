@@ -1,17 +1,12 @@
-// 标签栏：也是无边框窗口的标题栏。
-//
-// [主页] [多屏总览] [会话标签…] [+]  ……空白（拖动窗口 / 双击最大化）……  [正在被控制] [服务器状态] [设置] [— □ ×]
-//
-// 主页一直在最左边、不能关：本机的控制码和连接别的设备都在那里。连上一台就多一个标签，和浏览器一样：按下就切换、
-// 拖动排序、中键关闭、关掉当前标签后显示右边的。设置不是标签，齿轮按钮打开 / 关上它。
-// macOS 上最左边是系统的红绿灯按钮，右边没有窗口按钮。
-// 空白处靠 Tauri 的 data-tauri-drag-region="deep" 拖动窗口：可交互的按钮不会触发拖动。
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
+// Adaptive UU Remote-style top bar / window titlebar.
+// Home/Settings mode: Brand + background session pills + connect (+) + status + settings + window controls.
+// Active session mode: Logo + device name + shield + browser-style display/session tabs + (+) + signal/timer + mic + Control Center + window controls.
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { closeTab, fmtCode } from "../lib/actions";
 import { useT } from "../lib/i18n";
-import { sessionStateText } from "../lib/messages";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
+import type { RemoteSession } from "../lib/session";
 import {
   controlledBy,
   isDesktop,
@@ -24,251 +19,389 @@ import {
   visibleRelay,
   type Session,
 } from "../lib/store";
+import { useAccount, accountStore } from "../lib/account";
 import {
+  IconAppWindow,
   IconClose,
+  IconExtension,
   IconEye,
   IconGrid,
-  IconPlus,
+  IconMic,
+  IconMicOff,
   IconMonitor,
-  IconSettings,
+  IconPlus,
+  IconShield,
+  IconShieldCheck,
+  IconSliders,
   IconTerminal,
-  IconAppWindow,
-  IconExtension,
-  IconWarn,
+  IconVolume,
+  IconVolumeOff,
   IconWinClose,
   IconWinMaximize,
   IconWinMinimize,
   IconWinRestore,
 } from "./Icons";
-import { useGlassNav } from "./LiquidGlass";
 import { Logo } from "./Logo";
+import { QuickRelayPopover } from "./QuickRelayPopover";
+
+/** 按下标题栏里的按钮时不抢走远程画面或输入框的焦点 */
+const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+
+/** 00:00:11 格式的会话时长 */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+}
+
+/** 跟踪会话进入 live 后的持续时间（每秒刷新） */
+export function useSessionElapsed(s: RemoteSession | undefined): string {
+  const startedRef = useRef<{ id: string; at: number } | null>(null);
+  const [, setTick] = useState(0);
+  const live = s?.state === "live";
+  const id = s?.id ?? "";
+
+  useEffect(() => {
+    if (!live || !id) {
+      startedRef.current = null;
+      return;
+    }
+    if (!startedRef.current || startedRef.current.id !== id) {
+      startedRef.current = { id, at: Date.now() };
+    }
+    const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [live, id]);
+
+  if (!live || !startedRef.current || startedRef.current.id !== id) return "00:00:00";
+  return formatDuration(Date.now() - startedRef.current.at);
+}
+
+/** 四格信号强度图标 + 会话时长 */
+export function SignalTimer({ s }: { s: RemoteSession }) {
+  useSession(s);
+  const elapsed = useSessionElapsed(s);
+  const rtt = s.stats.rttMs != null ? Math.round(s.stats.rttMs) : null;
+  const level = rtt == null ? 0 : rtt < 50 ? 4 : rtt < 100 ? 3 : rtt < 180 ? 2 : 1;
+  const tone = rtt == null ? "muted" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
+  return (
+    <span className={`uu-signal-timer ${tone}`} title={rtt != null ? `${rtt} ms` : undefined}>
+      <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+        <rect x="0" y="8" width="2.8" height="4" rx="1" className={level >= 1 ? "lit" : ""} />
+        <rect x="4.3" y="5.5" width="2.8" height="6.5" rx="1" className={level >= 2 ? "lit" : ""} />
+        <rect x="8.6" y="3" width="2.8" height="9" rx="1" className={level >= 3 ? "lit" : ""} />
+        <rect x="12.9" y="0.5" width="2.8" height="11.5" rx="1" className={level >= 4 ? "lit" : ""} />
+      </svg>
+      <span className="uu-timer">{elapsed}</span>
+    </span>
+  );
+}
 
 export function TitleBar() {
+  const view = useStore((s) => s.view);
+  const sessions = useStore((s) => s.sessions);
+  const active = sessions.find((s) => s.id === view);
+
+  if (active) {
+    return <SessionTitleBar active={active} sessions={sessions} />;
+  }
+  return <HomeTitleBar sessions={sessions} />;
+}
+
+// ───────────────────────── 主页 / 设置模式 ─────────────────────────
+
+function HomeTitleBar({ sessions }: { sessions: Session[] }) {
+  const t = useT();
+  const view = useStore((s) => s.view);
+  const grid = useStore(showGrid);
+  const web = api.kind === "web";
+
   return (
-    <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
-      <TabStrip />
-      <div className="title-actions">
+    <header
+      className={`titlebar uu-titlebar-home ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`}
+      data-tauri-drag-region="deep"
+    >
+      <div className="uu-tb-left">
+        <button
+          type="button"
+          className="uu-brand-btn"
+          title={t(web ? "tabs.home" : "tabs.homeTip")}
+          data-tauri-drag-region="false"
+          onMouseDown={keepFocus}
+          onClick={store.goHome}
+        >
+          <Logo size={20} />
+          <span className="uu-brand-name">Airhand</span>
+        </button>
+
+        {grid && (
+          <button
+            type="button"
+            className={`uu-bg-pill ${view === "grid" ? "active" : ""}`}
+            title={t("tabs.grid")}
+            data-tauri-drag-region="false"
+            onMouseDown={keepFocus}
+            onClick={() => store.setView("grid")}
+          >
+            <IconGrid size={14} />
+            <span>{sessions.filter(isDesktop).length}</span>
+          </button>
+        )}
+
+        {sessions.length > 0 && (
+          <div className="uu-bg-sessions" data-tauri-drag-region="false">
+            {sessions.map((s) => (
+              <BgSessionPill key={s.id} s={s} active={view === s.id} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="title-actions" data-tauri-drag-region="false">
         <ControlledIndicator />
         <ServerIndicator />
-        <SettingsButton />
+        <AccountButton />
       </div>
       {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
     </header>
   );
 }
 
-// ───────────────────────── 标签 ─────────────────────────
-
-/** 拖动多远才算拖动（不然就只是点一下） */
-const DRAG_THRESHOLD = 4;
-
-function TabStrip() {
-  const t = useT();
-  const sessions = useStore((s) => s.sessions);
-  const view = useStore((s) => s.view);
-  const grid = useStore(showGrid);
-  const web = api.kind === "web";
-  const newTip = t(web ? "connect.title" : "tabs.newTip");
-  const strip = useGlassNav(view);
-
-  // 标签放不下时可以用滚轮横向滚动；切换后把当前标签滚到看得见的地方
-  useEffect(() => {
-    const el = strip.current!;
-    const wheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaY;
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, []);
-  useEffect(() => {
-    strip.current?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [view, sessions.length]);
-
-  /** 按下会话标签：切过去，按住拖动就排序 */
-  const press = (e: ReactPointerEvent<HTMLElement>, id: string) => {
-    if (e.button !== 0) return;
-    store.setView(id);
-    const el = e.currentTarget;
-    let startX = e.clientX;
-    let dragging = false;
-    const move = (ev: PointerEvent) => {
-      if (!el.isConnected) return up();
-      let dx = ev.clientX - startX;
-      if (!dragging) {
-        if (Math.abs(dx) < DRAG_THRESHOLD) return;
-        dragging = true;
-        el.classList.add("dragging");
-      }
-      // 越过相邻标签的一半就交换位置。offsetLeft 不受 transform 影响，是标签本来的位置
-      const tabs = [...el.parentElement!.querySelectorAll<HTMLElement>(".tab[data-session]")];
-      const i = tabs.indexOf(el);
-      const next = tabs[i + 1];
-      const prev = tabs[i - 1];
-      if (next) {
-        const shift = next.offsetLeft + next.offsetWidth - (el.offsetLeft + el.offsetWidth);
-        if (dx > shift / 2) {
-          store.move(id, i + 1);
-          startX += shift;
-          dx -= shift;
-        }
-      }
-      if (prev) {
-        const shift = el.offsetLeft - prev.offsetLeft;
-        if (dx < -shift / 2) {
-          store.move(id, i - 1);
-          startX -= shift;
-          dx += shift;
-        }
-      }
-      // 不拖出标签栏
-      const first = tabs[0];
-      const last = tabs[tabs.length - 1];
-      const min = first.offsetLeft - el.offsetLeft;
-      const max = last.offsetLeft + last.offsetWidth - (el.offsetLeft + el.offsetWidth);
-      el.style.transform = `translateX(${Math.max(min, Math.min(max, dx))}px)`;
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      el.style.transform = "";
-      el.classList.remove("dragging");
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  };
-
-  return (
-    <nav className="tabstrip" ref={strip} aria-label={t("tabs.label")}>
-      <span className="brand" title={web ? `Airhand · ${t("tabs.web")}` : "Airhand"}>
-        <Logo size={24} />
-      </span>
-      <button
-        type="button"
-        aria-current={view === "home" ? "page" : undefined}
-        className={`tab home-tab ${view === "home" ? "active" : ""}`}
-        title={t(web ? "tabs.home" : "tabs.homeTip")}
-        onMouseDown={keepFocus}
-        onClick={store.goHome}
-      >
-        <span className="tab-title">{t("tabs.home")}</span>
-      </button>
-      {grid && (
-        <button
-          type="button"
-          aria-current={view === "grid" ? "page" : undefined}
-          aria-label={`${t("tabs.grid")} ${sessions.filter(isDesktop).length}`}
-          className={`tab pinned ${view === "grid" ? "active" : ""}`}
-          title={t("tabs.grid")}
-          onMouseDown={keepFocus}
-          onClick={() => store.setView("grid")}
-        >
-          <IconGrid size={17} />
-          <span className="tab-count">{sessions.filter(isDesktop).length}</span>
-        </button>
-      )}
-      {sessions.length > 0 && <span className="tab-divider" aria-hidden />}
-      {sessions.map((s) => (
-        <SessionTab key={s.id} s={s} active={view === s.id} onPress={press} />
-      ))}
-      {sessions.length > 0 && (
-        <button type="button" className="tab-add" title={newTip} aria-label={newTip} onMouseDown={keepFocus} onClick={store.goHome}>
-          <IconPlus size={18} />
-        </button>
-      )}
-    </nav>
-  );
-}
-
-const BUSY = new Set(["connecting", "reconnecting"]);
-
-function SessionTab({
-  s,
-  active,
-  onPress,
-}: {
-  s: Session;
-  active: boolean;
-  onPress: (e: ReactPointerEvent<HTMLElement>, id: string) => void;
-}) {
+function BgSessionPill({ s, active }: { s: Session; active: boolean }) {
   const t = useT();
   useSession(s);
   const name = useSessionTitle(s);
-  const terminal = s.kind === "terminal";
-  const app = !terminal && s.application;
-  const tabName = app ? s.appWindow?.title ?? t("connect.application") : name;
-  const mode = t(terminal ? "terminal.label" : `connect.${s.mode}`);
-  const multi = useStore((st) => st.servers.length > 1);
-  const label = `${app && s.appWindow ? `${tabName} · ` : ""}${name} · ${mode} · ${fmtCode(s.code)}${multi ? ` · ${s.server}` : ""}`;
-  const closeTitle = t(terminal ? "terminal.disconnect" : api.kind === "web" ? "session.disconnect" : "tabs.closeSession");
   return (
-    <div
-      data-session={s.id}
-      className={`tab ${active ? "active" : ""} ${s.state} ${terminal ? "terminal" : ""}`}
-      title={`${label}\n${sessionStateText(s)}`}
-      data-tauri-drag-region="false"
-      onPointerDown={(e) => onPress(e, s.id)}
-      onMouseDown={keepFocus}
-      onAuxClick={(e) => {
-        // 中键点标签 = 关闭（并且不出现中键自动滚动）
-        if (e.button === 1) closeTab(s.id);
-      }}
-    >
+    <span className={`uu-bg-pill ${active ? "active" : ""}`}>
       <button
         type="button"
-        className="tab-select"
-        aria-label={label}
-        aria-current={active ? "page" : undefined}
-        onClick={(e) => { if (e.detail === 0) store.setView(s.id); }}
+        className="uu-bg-pill-main"
+        title={`${name} · ${fmtCode(s.code)}`}
+        onMouseDown={keepFocus}
+        onClick={() => store.setView(s.id)}
       >
-        <span className="tab-icon">
-          {BUSY.has(s.state) ? (
-            <span className="spinner tiny" />
-          ) : s.state === "closed" ? (
-            <IconWarn size={14} className="tab-warn" />
-          ) : terminal ? (
-            // 终端标签：用终端的图标，和同一台电脑的桌面标签区分开
-            <IconTerminal size={18} className={`tab-term ${s.state}`} />
-          ) : app ? (
-            <IconAppWindow size={18} className={`tab-term ${s.state}`} />
-          ) : s.extension ? (
-            <IconExtension size={18} className={`tab-term ${s.state}`} />
-          ) : s.viewOnly ? (
-            <IconEye size={18} className={`tab-term ${s.state}`} />
-          ) : (
-            <IconMonitor size={18} className={`tab-term ${s.state}`} />
-          )}
-        </span>
-        <span className="tab-title">{tabName}</span>
+        <span className={`dot ${s.state}`} />
+        <span className="ellipsis">{name}</span>
       </button>
       <button
         type="button"
-        className="tab-close"
-        title={closeTitle}
-        aria-label={`${closeTitle} ${label}`}
-        // 不要触发标签的切换和拖动
-        onPointerDown={(e) => e.stopPropagation()}
+        className="uu-bg-pill-close"
+        aria-label={t("tabs.closeSession")}
         onMouseDown={keepFocus}
         onClick={() => closeTab(s.id)}
       >
-        <IconClose size={14} />
+        <IconClose size={11} />
+      </button>
+    </span>
+  );
+}
+
+// ───────────────────────── 会话模式（图二顶部栏） ─────────────────────────
+
+function SessionTitleBar({ active, sessions }: { active: Session; sessions: Session[] }) {
+  const t = useT();
+  useSession(active);
+  const title = useSessionTitle(active);
+  const desktop = isDesktop(active) ? active : null;
+  const controlCenterOpen = useStore((s) => s.controlCenterOpen);
+  const safetyTitle = desktop?.safety
+    ? `${t("session.safety", { code: desktop.safety })} · ${fmtCode(active.code)}`
+    : fmtCode(active.code);
+
+  const showDisplayTabs =
+    desktop !== null &&
+    desktop.displays.length > 1 &&
+    !desktop.allDisplays &&
+    !desktop.application &&
+    !desktop.extension;
+
+  const activeTabLabel = desktop
+    ? desktop.application
+      ? desktop.appWindow?.title ?? t("connect.application")
+      : desktop.extension
+        ? `${t("connect.extension")} · ${desktop.extension.width}×${desktop.extension.height}`
+        : t("session.display", { n: desktop.currentDisplay + 1 })
+    : title;
+
+  return (
+    <header
+      className={`titlebar uu-titlebar-session ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`}
+      data-tauri-drag-region="deep"
+    >
+      <div className="uu-sess-left">
+        <button
+          type="button"
+          className="uu-sess-brand"
+          title={t("tabs.homeTip")}
+          data-tauri-drag-region="false"
+          onMouseDown={keepFocus}
+          onClick={store.goHome}
+        >
+          <Logo size={18} />
+          <span className="uu-sess-device ellipsis">{title}</span>
+          <span className="uu-sess-shield" title={safetyTitle}>
+            <IconShieldCheck size={14} />
+          </span>
+        </button>
+
+        <div className="uu-sess-tabs" data-tauri-drag-region="false">
+          {showDisplayTabs && desktop
+            ? desktop.displays.map((d) => {
+                const isCur = d.index === desktop.currentDisplay;
+                return (
+                  <button
+                    key={d.index}
+                    type="button"
+                    className={`uu-sess-tab ${isCur ? "active" : ""}`}
+                    onMouseDown={keepFocus}
+                    onClick={() => {
+                      desktop.selectDisplay(d.index);
+                      desktop.focus();
+                    }}
+                  >
+                    <IconMonitor size={14} />
+                    <span className="ellipsis">
+                      {t("session.display", { n: d.index + 1 })}
+                      {d.width > 0 ? ` (${d.width}×${d.height})` : ""}
+                    </span>
+                  </button>
+                );
+              })
+            : (
+              <div className="uu-sess-tab active">
+                {active.kind === "terminal" ? (
+                  <IconTerminal size={14} />
+                ) : desktop?.application ? (
+                  <IconAppWindow size={14} />
+                ) : desktop?.extension ? (
+                  <IconExtension size={14} />
+                ) : desktop?.viewOnly ? (
+                  <IconEye size={14} />
+                ) : (
+                  <IconMonitor size={14} />
+                )}
+                <span className="ellipsis">{activeTabLabel}</span>
+                <button
+                  type="button"
+                  className="uu-sess-tab-close"
+                  title={t("tabs.closeSession")}
+                  aria-label={t("tabs.closeSession")}
+                  onMouseDown={keepFocus}
+                  onClick={() => closeTab(active.id)}
+                >
+                  <IconClose size={12} />
+                </button>
+              </div>
+            )}
+
+          {sessions
+            .filter((s) => s.id !== active.id)
+            .map((s) => (
+              <OtherSessionTab key={s.id} s={s} />
+            ))}
+
+          <button
+            type="button"
+            className="uu-sess-add"
+            title={t("tabs.newTip")}
+            aria-label={t("tabs.newTip")}
+            onMouseDown={keepFocus}
+            onClick={store.goHome}
+          >
+            <IconPlus size={15} />
+          </button>
+        </div>
+
+        {desktop && desktop.state === "live" && <SignalTimer s={desktop} />}
+      </div>
+
+      <div className="uu-sess-right" data-tauri-drag-region="false">
+        {desktop && desktop.privacyWanted && (
+          <span className="uu-sess-badge" title={t("session.privacyOn")}>
+            <IconShield size={13} />
+          </span>
+        )}
+        {desktop && desktop.viewOnly && (
+          <span className="uu-sess-badge" title={t("connect.viewOnly")}>
+            <IconEye size={13} />
+          </span>
+        )}
+        {desktop && !desktop.application && (
+          <button
+            type="button"
+            className={`uu-sess-tool-btn icon ${desktop.audioEnabled ? "" : "muted"}`}
+            title={desktop.audioEnabled ? t("session.sound") : t("session.soundMuted")}
+            aria-label={desktop.audioEnabled ? t("session.sound") : t("session.soundMuted")}
+            onMouseDown={keepFocus}
+            onClick={() => desktop.setAudioEnabled(!desktop.audioEnabled)}
+          >
+            {desktop.audioEnabled ? <IconVolume size={16} /> : <IconVolumeOff size={16} />}
+          </button>
+        )}
+        {desktop && desktop.micState !== null && desktop.micState !== "unsupported" && (
+          <button
+            type="button"
+            className={`uu-sess-tool-btn icon ${desktop.micEnabled ? "on" : ""}`}
+            title={desktop.micLive ? t("session.micOn") : t("session.mic")}
+            aria-label={desktop.micLive ? t("session.micOn") : t("session.mic")}
+            onMouseDown={keepFocus}
+            onClick={() => desktop.setMicEnabled(!desktop.micEnabled)}
+          >
+            {desktop.micEnabled ? <IconMic size={16} /> : <IconMicOff size={16} />}
+          </button>
+        )}
+
+        {desktop && (
+          <button
+            type="button"
+            className={`uu-sess-tool-btn uu-cc-trigger ${controlCenterOpen ? "on" : ""}`}
+            aria-expanded={controlCenterOpen}
+            onMouseDown={keepFocus}
+            onClick={store.toggleControlCenter}
+          >
+            <IconSliders size={15} />
+            <span>{t("uu.controlCenter")}</span>
+          </button>
+        )}
+      </div>
+      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
+    </header>
+  );
+}
+
+function OtherSessionTab({ s }: { s: Session }) {
+  const t = useT();
+  useSession(s);
+  const name = useSessionTitle(s);
+  return (
+    <div className="uu-sess-tab other" title={`${name} · ${fmtCode(s.code)}`}>
+      <button
+        type="button"
+        className="uu-sess-tab-btn"
+        onMouseDown={keepFocus}
+        onClick={() => store.setView(s.id)}
+      >
+        <span className={`dot ${s.state}`} />
+        <span className="ellipsis">{name}</span>
+      </button>
+      <button
+        type="button"
+        className="uu-sess-tab-close"
+        title={t("tabs.closeSession")}
+        aria-label={t("tabs.closeSession")}
+        onMouseDown={keepFocus}
+        onClick={() => closeTab(s.id)}
+      >
+        <IconClose size={11} />
       </button>
     </div>
   );
 }
 
-/**
- * 按下标签栏里的东西时不要改变焦点。标签在 pointerdown 时就切换了，新页面会把焦点放到远程画面 / 控制码输入框，
- * 之后 mousedown 的默认行为又会把焦点移走（移到 body），按键就到不了远程电脑了
- */
-const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+// ───────────────────────── 右侧状态按钮 ─────────────────────────
 
-// ───────────────────────── 右侧 ─────────────────────────
-
-/** 有人在控制本机（桌面版）：一直提醒着，点一下回主页看是谁、断开他们 */
 function ControlledIndicator() {
   const t = useT();
   const n = useStore(controlledBy);
@@ -291,46 +424,54 @@ function ControlledIndicator() {
   );
 }
 
-/** 始终同时显示指示灯和连接状态，点击直达服务器设置。 */
 function ServerIndicator() {
   const t = useT();
   const relay = useStore(visibleRelay);
   const status = serverStatus(relay);
   const multi = useStore((s) => s.servers.length > 1);
+  const [open, setOpen] = useState(false);
   const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)} · ${relay.server}`;
   return (
-    <button
-      className={`pill-btn server ${status} ${relay.status.state === "connecting" ? "trying" : ""}`}
-      title={label}
-      aria-label={label}
-      onMouseDown={keepFocus}
-      onClick={() => store.openSettings("server")}
-    >
-      <span className="dot" />
-      {multi && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
-      <span className="pill-text">{t(`server.short.${status}`)}</span>
-    </button>
+    <div className="uu-relay-anchor">
+      <button
+        type="button"
+        className={`pill-btn server ${status} ${relay.status.state === "connecting" ? "trying" : ""}`}
+        title={label}
+        aria-label={label}
+        aria-expanded={api.serverSettings ? open : undefined}
+        onMouseDown={keepFocus}
+        onClick={() => {
+          if (api.serverSettings) setOpen((o) => !o);
+          else store.openSettings("server");
+        }}
+      >
+        <span className="dot" />
+        {multi && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
+        <span className="pill-text">{t(`server.short.${status}`)}</span>
+      </button>
+      {open && <QuickRelayPopover onClose={() => setOpen(false)} />}
+    </div>
   );
 }
 
-/** 设置：再点一次回到原来的页面。找到了新版本时齿轮上有个小点 */
-function SettingsButton() {
-  const t = useT();
-  const on = useStore((s) => s.view === "settings");
-  const update = useStore((s) => (s.update?.enabled && s.update.state === "available" ? s.update.release.version : null));
-  const hint = t(api.kind === "web" ? "settings.title" : "tabs.settingsTip");
-  const title = update ? `${hint} · ${t("update.badge", { version: update })}` : hint;
+function AccountButton() {
+  const user = useAccount((s) => s.user);
   return (
     <button
-      className={`title-btn ${on ? "on" : ""}`}
-      title={title}
-      aria-label={title}
-      aria-pressed={on}
+      type="button"
+      className={`uu-account-btn ${user ? "logged" : ""}`}
+      title={user ? `已登录：${user.username}` : "登录 / 注册账户"}
       onMouseDown={keepFocus}
-      onClick={() => store.openSettings()}
+      onClick={accountStore.openModal}
     >
-      <IconSettings size={18} />
-      {update && <span className="title-dot" />}
+      {user ? (
+        <>
+          <span className="uu-account-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
+          <span className="uu-account-name ellipsis">{user.username}</span>
+        </>
+      ) : (
+        <span>登录</span>
+      )}
     </button>
   );
 }
@@ -345,14 +486,13 @@ function WindowButtons() {
     const update = () =>
       void frame.isMaximized().then((m) => {
         setMaximized(m);
-        // 没有最大化时 Linux 上画一圈细边框（系统不给无边框窗口画阴影）
         document.documentElement.classList.toggle("maximized", m);
       });
     update();
     return frame.onResized(update);
   }, [frame]);
   return (
-    <div className="win-buttons">
+    <div className="win-buttons" data-tauri-drag-region="false">
       <button type="button" className="win-btn" title={t("window.minimize")} aria-label={t("window.minimize")} onMouseDown={keepFocus} onClick={() => void frame.minimize()}>
         <IconWinMinimize />
       </button>
@@ -366,7 +506,6 @@ function WindowButtons() {
       >
         {maximized ? <IconWinRestore /> : <IconWinMaximize />}
       </button>
-      {/* 和系统的关闭按钮一样：有会话时先确认（见 App 里的 onCloseRequested） */}
       <button type="button" className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => void frame.close()}>
         <IconWinClose />
       </button>

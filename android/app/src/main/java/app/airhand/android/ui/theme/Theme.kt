@@ -13,40 +13,40 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** 品牌色：与桌面控制台和图标一致 */
+/** 品牌色：与桌面端 UU 远程风格一致 */
 object Brand {
-    val c1 = Color(0xFF7B5CFF)
-    val c2 = Color(0xFF4C7DFF)
+    val c1 = Color(0xFF1677FF)
+    val c2 = Color(0xFF4096FF)
     val c3 = Color(0xFF12D3EE)
-    val accent = Color(0xFF5B7CFF)
-    val good = Color(0xFF35D49A)
-    val warn = Color(0xFFF5B84A)
-    val bad = Color(0xFFFF5D6C)
+    val accent = Color(0xFF1677FF)
+    val good = Color(0xFF22C55E)
+    val warn = Color(0xFFF59E0B)
+    val bad = Color(0xFFEF4444)
     val gradient = Brush.linearGradient(listOf(c1, c2, c3))
 }
 
 private val Dark = darkColorScheme(
-    primary = Brand.accent,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF26305E),
-    onPrimaryContainer = Color(0xFFDDE1FF),
+    primary = Color(0xFF4096FF),
+    onPrimary = Color(0xFF0B1220),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFD6E8FF),
     secondary = Brand.c3,
     onSecondary = Color(0xFF00363D),
     secondaryContainer = Color(0xFF173A45),
     onSecondaryContainer = Color(0xFFB8EEF7),
-    background = Color(0xFF0B0D14),
-    onBackground = Color(0xFFE9ECF5),
-    surface = Color(0xFF0B0D14),
-    onSurface = Color(0xFFE9ECF5),
-    surfaceVariant = Color(0xFF1B1F2B),
-    onSurfaceVariant = Color(0xFFA9B0C3),
-    surfaceContainerLowest = Color(0xFF07090E),
-    surfaceContainerLow = Color(0xFF11141D),
-    surfaceContainer = Color(0xFF151925),
-    surfaceContainerHigh = Color(0xFF1B1F2D),
-    surfaceContainerHighest = Color(0xFF232838),
-    outline = Color(0xFF3A4054),
-    outlineVariant = Color(0xFF262B3A),
+    background = Color(0xFF111418),
+    onBackground = Color(0xFFF3F4F6),
+    surface = Color(0xFF111418),
+    onSurface = Color(0xFFF3F4F6),
+    surfaceVariant = Color(0xFF242A34),
+    onSurfaceVariant = Color(0xFFA9B2C0),
+    surfaceContainerLowest = Color(0xFF0D1014),
+    surfaceContainerLow = Color(0xFF161A20),
+    surfaceContainer = Color(0xFF1D222A),
+    surfaceContainerHigh = Color(0xFF242A34),
+    surfaceContainerHighest = Color(0xFF2D3542),
+    outline = Color(0xFF3E4654),
+    outlineVariant = Color(0xFF28303D),
     error = Brand.bad,
     onError = Color.White,
     errorContainer = Color(0xFF4A1A22),
@@ -54,27 +54,27 @@ private val Dark = darkColorScheme(
 )
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF4256E0),
+    primary = Color(0xFF1677FF),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDEE1FF),
-    onPrimaryContainer = Color(0xFF00105B),
+    primaryContainer = Color(0xFFE6F0FF),
+    onPrimaryContainer = Color(0xFF0958D9),
     secondary = Color(0xFF00838F),
     secondaryContainer = Color(0xFFCCF2F7),
     onSecondaryContainer = Color(0xFF002024),
-    background = Color(0xFFF7F8FC),
-    onBackground = Color(0xFF151824),
-    surface = Color(0xFFF7F8FC),
-    onSurface = Color(0xFF151824),
-    surfaceVariant = Color(0xFFE3E5F0),
-    onSurfaceVariant = Color(0xFF4A5063),
+    background = Color(0xFFF4F6F9),
+    onBackground = Color(0xFF111827),
+    surface = Color(0xFFF4F6F9),
+    onSurface = Color(0xFF111827),
+    surfaceVariant = Color(0xFFEDF1F6),
+    onSurfaceVariant = Color(0xFF4B5563),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF1F2F8),
-    surfaceContainer = Color(0xFFEBEDF5),
-    surfaceContainerHigh = Color(0xFFE5E7F0),
-    surfaceContainerHighest = Color(0xFFDFE1EB),
-    outline = Color(0xFF7A8095),
-    outlineVariant = Color(0xFFCACEDC),
-    error = Color(0xFFD32F45),
+    surfaceContainerLow = Color(0xFFF7F9FC),
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color(0xFFEDF1F6),
+    surfaceContainerHighest = Color(0xFFE5E9F0),
+    outline = Color(0xFF9CA3AF),
+    outlineVariant = Color(0xFFE5E9F0),
+    error = Color(0xFFDC2626),
 )
 
 val Mono = FontFamily.Monospace

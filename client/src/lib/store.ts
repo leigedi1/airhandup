@@ -128,6 +128,10 @@ interface State {
   softwareCursor: boolean | "fullscreen";
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
   scrollStyle: ScrollStyle;
+  /** 控制中心面板是否展开（会话视图右上角按钮） */
+  controlCenterOpen: boolean;
+  /** 是否在画面右下角显示性能监控浮窗 */
+  showHud: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -138,6 +142,15 @@ const PLAY_REMOTE_SOUND_KEY = "airhand.playRemoteSound";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
 const TOOLBAR_EDGE_KEY = "airhand.toolbarEdge";
 const ROUTE_KEY = "airhand.route";
+const HUD_KEY = "airhand.hud";
+
+function loadHud(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(HUD_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 function loadRoute(): RoutePolicy {
   try {
@@ -256,6 +269,8 @@ let state: State = {
     ? injected.__AIRHAND_SOFTWARE_CURSOR__ ?? (OS === "win" ? "fullscreen" : false)
     : loadToggle(SOFTWARE_CURSOR_KEY, undefined, false),
   scrollStyle: loadScrollStyle(),
+  controlCenterOpen: false,
+  showHud: loadHud(),
 };
 
 const listeners = new Set<() => void>();
@@ -396,7 +411,20 @@ export const store = {
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();
     const isSession = state.sessions.some((s) => s.id === view);
-    set({ view: isSession || view === "grid" ? view : "home", immersive: isSession ? state.immersive : false });
+    set({
+      view: isSession || view === "grid" ? view : "home",
+      immersive: isSession ? state.immersive : false,
+      controlCenterOpen: false,
+    });
+  },
+  setControlCenterOpen: (controlCenterOpen: boolean) => {
+    if (controlCenterOpen !== state.controlCenterOpen) set({ controlCenterOpen });
+  },
+  toggleControlCenter: () => set({ controlCenterOpen: !state.controlCenterOpen }),
+  setShowHud: (showHud: boolean) => {
+    if (showHud === state.showHud) return;
+    saveLocal(HUD_KEY, showHud ? "1" : "0");
+    set({ showHud });
   },
   setImmersive: (immersive: boolean) => {
     set({ immersive });
@@ -445,7 +473,7 @@ export const store = {
   // ── 标签 ──
 
   /** 回到主页，键盘放到控制码的输入框里（Ctrl+T、标签栏的 +） */
-  goHome: () => set({ view: "home", immersive: false, homeFocus: state.homeFocus + 1 }),
+  goHome: () => set({ view: "home", immersive: false, controlCenterOpen: false, homeFocus: state.homeFocus + 1 }),
   patchDraft: (patch: Partial<Draft>) => set({ draft: { ...state.draft, ...patch } }),
   /** 打开设置（`section`：直接到那一部分）。再打开一次是关掉 */
   openSettings: (section?: SettingsSection) => {
@@ -455,6 +483,7 @@ export const store = {
       settingsFrom: state.view === "settings" ? state.settingsFrom : state.view,
       settingsSection: section ?? state.settingsSection,
       immersive: false,
+      controlCenterOpen: false,
     });
   },
   setSettingsSection: (settingsSection: SettingsSection) => set({ settingsSection }),

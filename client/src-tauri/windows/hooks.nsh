@@ -141,9 +141,9 @@ LangString AirhandUsbipNeedsAdmin 1033 "Installing it needs administrator rights
 LangString AirhandUsbipFailed 2052 "没能安装 usbip-win2（$0），这台电脑暂时不能使用虚拟 USB 手柄、麦克风和摄像头。$\r$\n$\r$\n以后可以重新运行 Airhand 的安装程序再装，或者从 github.com/vadimgrn/usbip-win2/releases 下载安装。"
 LangString AirhandUsbipFailed 1033 "Couldn't install usbip-win2 ($0). Virtual USB gamepads, microphones and cameras are unavailable for now.$\r$\n$\r$\nYou can run the Airhand installer again later, or install it from github.com/vadimgrn/usbip-win2/releases."
 
-; 选择安装目录的页面：说明两种方式各能装在哪里（不符合时"下一步"不能点，见 .onVerifyInstDir）
-LangString AirhandDirTop 2052 "为所有用户安装时只能装在 Program Files 里：Airhand 作为系统服务运行，别的位置普通用户可能改得了它的程序。仅为我安装时不能装在 Program Files 或 Windows 文件夹里：设置要保存在程序旁边。"
-LangString AirhandDirTop 1033 "For all users, Airhand must be in Program Files: it runs as a system service, and elsewhere ordinary users might be able to change it. Just for you, it can't be in Program Files or the Windows folder: its settings are saved next to it."
+; 选择安装目录的页面：说明可安装到任意盘符的非系统目录
+LangString AirhandDirTop 2052 "可安装到任意盘符的非系统目录（如 D:\Airhand）。为所有用户安装时将注册系统服务并自动加固目录权限；仅为我安装时不能装在 Program Files 或 Windows 文件夹里。"
+LangString AirhandDirTop 1033 "You can install Airhand to any non-system folder on any drive (e.g. D:\Airhand). Installing just for you cannot use Program Files or the Windows folder."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(AirhandDirTop)"
 
 ; ───────────────────────────── 安装程序 ─────────────────────────────
@@ -273,29 +273,38 @@ FunctionEnd
   Pop $R0
 !macroend
 ; 安装目录合不合适，结果在 $0（1：合适）：
-; * 为所有用户安装：只能在 Program Files 里。服务以 SYSTEM 身份运行这里的程序，别的位置（例如 D:\ 下新建的文件夹）
-;   普通用户可能改得了它，等于把 SYSTEM 权限送给了他们；
-; * 仅为我安装：不能在 Program Files、Windows 里。托盘要在程序旁边写 config.toml，那里没有写权限。
-; 这里用不了 $MultiUser.InstallMode（见文件开头）：为所有用户安装时 MultiUser 把 shell 变量切换成所有用户的，
-; $APPDATA 就和环境变量 APPDATA 不一样了
+; * 允许安装到任意盘符的非系统目录（例如 D:\SOFT\Airhand），拒绝盘符根目录和 Windows 系统目录；
+; * 仅为我安装：额外拒绝 Program Files（托盘要在程序旁边写 config.toml，普通用户没有写权限）。
+; * 为所有用户安装到 Program Files 之外时，在安装后用 icacls 收紧目录写权限，保证 SYSTEM 服务安全。
 Function AirhandCheckInstDir
   Push $1
-  ReadEnvStr $1 APPDATA
-  ${If} $1 != $APPDATA
+  Push $2
+  StrLen $2 $INSTDIR
+  ${If} $2 <= 3
     StrCpy $0 0
-    !insertmacro AIRHAND_UNDER $1 $PROGRAMFILES64
-    ${IfThen} $1 == 1 ${|} StrCpy $0 1 ${|}
-    !insertmacro AIRHAND_UNDER $1 $PROGRAMFILES32
-    ${IfThen} $1 == 1 ${|} StrCpy $0 1 ${|}
-  ${Else}
-    StrCpy $0 1
-    !insertmacro AIRHAND_UNDER $1 $PROGRAMFILES64
-    ${IfThen} $1 == 1 ${|} StrCpy $0 0 ${|}
-    !insertmacro AIRHAND_UNDER $1 $PROGRAMFILES32
-    ${IfThen} $1 == 1 ${|} StrCpy $0 0 ${|}
-    !insertmacro AIRHAND_UNDER $1 $WINDIR
-    ${IfThen} $1 == 1 ${|} StrCpy $0 0 ${|}
+    Pop $2
+    Pop $1
+    Return
   ${EndIf}
+  StrCpy $0 1
+  ; 禁止安装到 Windows 系统目录
+  ${If} $INSTDIR == $WINDIR
+    StrCpy $0 0
+  ${Else}
+    !insertmacro AIRHAND_UNDER $2 $WINDIR
+    ${IfThen} $2 == 1 ${|} StrCpy $0 0 ${|}
+  ${EndIf}
+  ${If} $0 == 1
+    ReadEnvStr $1 APPDATA
+    ; 仅为我安装时，禁止安装到 Program Files
+    ${If} $1 == $APPDATA
+      !insertmacro AIRHAND_UNDER $2 $PROGRAMFILES64
+      ${IfThen} $2 == 1 ${|} StrCpy $0 0 ${|}
+      !insertmacro AIRHAND_UNDER $2 $PROGRAMFILES32
+      ${IfThen} $2 == 1 ${|} StrCpy $0 0 ${|}
+    ${EndIf}
+  ${EndIf}
+  Pop $2
   Pop $1
 FunctionEnd
 
@@ -427,7 +436,18 @@ FunctionEnd
   ${If} $AirhandExisting == ""
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
   ${EndIf}
-  ; 虚拟显示器驱动（见文件开头）：启动服务之前装好、停用好
+  ; 为所有用户安装到 Program Files 之外的目录（如 D:\Airhand）时，收紧目录写权限防止普通用户篡改 SYSTEM 服务程序
+  ${If} $MultiUser.InstallMode == "AllUsers"
+    !insertmacro AIRHAND_UNDER $1 $PROGRAMFILES64
+    !insertmacro AIRHAND_UNDER $2 $PROGRAMFILES32
+    ${If} $1 <> 1
+    ${AndIf} $2 <> 1
+      DetailPrint "Securing installation directory permissions…"
+      nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+  ; 虚拟显示器驱动（见文件开头）：启动服务之前自动装好、停用好（支持 /NOVDD 跳过）
   ${If} $MultiUser.InstallMode == "AllUsers"
     ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
     ${If} $0 != ""
@@ -435,41 +455,37 @@ FunctionEnd
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
     ${Else}
       ReadRegDWORD $1 HKLM "${AIRHAND_VDDKEY}" "Asked"
+      ClearErrors
+      ${GetOptions} $CMDLINE "/NOVDD" $2
       ${If} $1 <> 1
+      ${AndIf} ${Errors}
       ${AndIfNot} ${Silent}
       ${AndIf} $PassiveMode <> 1
         WriteRegDWORD HKLM "${AIRHAND_VDDKEY}" "Asked" 1
-        MessageBox MB_YESNO|MB_ICONQUESTION "$(AirhandAskVdd)" IDNO airhand_vdd_done
         DetailPrint "Installing the virtual display driver…"
         ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-vdd' $0
-        ; 2：用户在 Windows 的提示里选了不装，不用再说
-        ${If} $0 == 1
-          MessageBox MB_ICONEXCLAMATION "$(AirhandVddFailed)"
-        ${ElseIf} $0 == 3
-          MessageBox MB_ICONINFORMATION "$(AirhandVddForeign)"
+        ${If} $0 != 0
+          DetailPrint "Virtual display driver exited with code $0"
         ${EndIf}
-        airhand_vdd_done:
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  ; 虚拟 USB 设备的驱动 usbip-win2（见文件开头）：在启动服务、托盘之前装好
+  ; 虚拟 USB 设备的驱动 usbip-win2（见文件开头）：在启动服务、托盘之前自动装好（支持 /NOUSBIP 跳过）
   !ifdef AIRHAND_USBIP_VERSION
     Call AirhandUsbipMissing
     ${If} $0 == 1
       StrCpy $1 0
       ClearErrors
-      ${GetOptions} $CMDLINE "/USBIP" $2
-      ${IfNot} ${Errors}
-        StrCpy $1 1
-      ${ElseIfNot} ${Silent}
-      ${AndIf} $PassiveMode <> 1
-        StrCpy $2 "$(AirhandAskUsbip)"
-        ${If} $AirhandAdmin != 1
-          StrCpy $2 "$2$\r$\n$\r$\n$(AirhandUsbipNeedsAdmin)"
+      ${GetOptions} $CMDLINE "/NOUSBIP" $2
+      ${If} ${Errors}
+        ClearErrors
+        ${GetOptions} $CMDLINE "/USBIP" $2
+        ${IfNot} ${Errors}
+          StrCpy $1 1
+        ${ElseIfNot} ${Silent}
+        ${AndIf} $PassiveMode <> 1
+          StrCpy $1 1
         ${EndIf}
-        MessageBox MB_YESNO|MB_ICONQUESTION "$2" IDNO airhand_usbip_asked
-        StrCpy $1 1
-        airhand_usbip_asked:
       ${EndIf}
       ${If} $1 == 1
         DetailPrint "Installing usbip-win2 ${AIRHAND_USBIP_VERSION} (the virtual USB device driver)…"
@@ -486,11 +502,10 @@ FunctionEnd
           DetailPrint "usbip-win2 is installed"
         ${ElseIf} $0 == 2
         ${OrIf} $0 == 5
-          ; 2：用户在 UAC 确认里选了否（它提升权限被取消时是这个）；5：安装中被取消。不用再说
+          ; 2：用户在 UAC 确认里选了否；5：安装中被取消
           DetailPrint "usbip-win2 wasn't installed (cancelled)"
         ${Else}
           DetailPrint "usbip-win2 couldn't be installed ($0)"
-          MessageBox MB_ICONEXCLAMATION "$(AirhandUsbipFailed)" /SD IDOK
         ${EndIf}
       ${EndIf}
     ${EndIf}

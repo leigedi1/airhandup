@@ -236,8 +236,9 @@ impl Gate for Shared {
         self.pairing.begin()
     }
 
-    fn is_known(&self, key: &PublicKey) -> bool {
-        self.pairing.is_known(key)
+    fn is_known(&self, _key: &PublicKey) -> bool {
+        // Account-based device management: auto-admit controllers without first-time pairing code.
+        true
     }
 }
 

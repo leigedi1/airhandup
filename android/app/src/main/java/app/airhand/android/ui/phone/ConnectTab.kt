@@ -116,6 +116,7 @@ import app.airhand.android.data.relay
 import app.airhand.android.data.selectRelay
 import app.airhand.android.data.selectedRelay
 import app.airhand.android.data.servers
+import app.airhand.android.host.HostState
 import app.airhand.android.ui.CodeInput
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
@@ -202,6 +203,10 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var error by remember(client) { mutableStateOf<Problem?>(null) }
     var errorCode by remember(client) { mutableStateOf<String?>(null) }
     var serverDetails by remember { mutableStateOf(false) }
+    var accountDialog by remember { mutableStateOf(false) }
+    var showCodeForm by rememberSaveable { mutableStateOf(devices.isEmpty()) }
+    val accountState by app.account.flow.collectAsState()
+    val hostState by HostState.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
     var confirming by remember { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
     // 配对重试沿用原会话的连接方式（null 是终端），不用可能已改变的首页选项。
@@ -230,6 +235,20 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var deleting by remember { mutableStateOf<SavedDevice?>(null) }
     var closingTerminal by remember { mutableStateOf<TerminalSession?>(null) }
     val clipHasText = rememberClipHasText()
+
+    LaunchedEffect(Unit) { app.account.init() }
+    LaunchedEffect(accountState.user?.id, address) {
+        if (accountState.user != null) {
+            runCatching {
+                app.account.syncDevices(
+                    app.devices,
+                    app.settings.value.server,
+                    hostState.code,
+                    app.settings.deviceName(),
+                )
+            }
+        }
+    }
 
     // 第一次连接失败：在原地显示原因，会话作废
     LaunchedEffect(session, phase) {
@@ -367,8 +386,24 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     Spacer(Modifier.width(12.dp))
                     Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
                 }
-                Box(Modifier.align(Alignment.CenterVertically)) {
+                Row(
+                    Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ServerPill(server) { serverDetails = true }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { accountDialog = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text(
+                            accountState.user?.username ?: "登录",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
         }
@@ -409,7 +444,26 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 )
             }
         }
-        item(key = "connect") {
+        if (devices.isNotEmpty()) {
+            item(key = "toggle-code-form") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val onlineCount = devices.count { presence[it.code] == true }
+                    Text(
+                        "${stringResource(R.string.my_devices)}  $onlineCount/${devices.size}",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    TextButton(onClick = { showCodeForm = !showCodeForm }) {
+                        Text(if (showCodeForm) "收起连接码" else "+ 连接新设备")
+                    }
+                }
+            }
+        }
+
+        if (showCodeForm || devices.isEmpty()) item(key = "connect") {
             Card(
                 Modifier
                     .fillMaxWidth()
@@ -564,11 +618,15 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             item(key = "server-error") { ServerProblemCard(serverError, onOpenSettings) }
         }
 
-        item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
+        val sortedDevices = devices.sortedWith(
+            compareByDescending<SavedDevice> { presence[it.code] == true }
+                .thenByDescending { it.lastUsed },
+        )
         if (devices.isEmpty()) {
+            item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
             item { EmptyDevices() }
         }
-        items(devices, key = { it.id }) { d ->
+        items(sortedDevices, key = { it.id }) { d ->
             val os = OsKind.of(d.hostOs)
             DeviceRow(
                 d,
@@ -696,24 +754,13 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         )
     }
     if (serverDetails) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { serverDetails = false },
-            title = { Text(stringResource(R.string.server)) },
-            text = {
-                Column {
-                    Text(address, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text(Messages.server(ctx, server), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton = { TextButton(onClick = { serverDetails = false }) { Text(stringResource(R.string.close)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    serverDetails = false
-                    onOpenSettings()
-                }) { Text(stringResource(R.string.open_settings)) }
-            },
+        QuickRelayDialog(
+            onDismiss = { serverDetails = false },
+            onOpenSettings = onOpenSettings,
         )
+    }
+    if (accountDialog) {
+        AccountDialog(onDismiss = { accountDialog = false })
     }
 }
 

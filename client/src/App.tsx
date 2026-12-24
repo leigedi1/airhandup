@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { AccountModal } from "./components/AccountModal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
@@ -8,6 +9,7 @@ import { SettingsView } from "./components/SettingsView";
 import { TitleBar } from "./components/TitleBar";
 import { WallpaperProvider } from "./components/Wallpaper";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
+import { initAccount } from "./lib/account";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
@@ -82,6 +84,7 @@ function Main() {
     const unUpdate = api.updates?.onChanged(store.setUpdate);
     void api.updates?.status().then(store.setUpdate);
     void supportedWebDecoders().then(store.setWebDecoders);
+    void initAccount();
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
     const unClose = api.frame?.onCloseRequested(allowClose);
     const onKey = (e: KeyboardEvent) => {
@@ -147,7 +150,7 @@ function Main() {
 
   return (
     <div className={`app ${immersive ? "immersive" : ""}`}>
-      <WallpaperProvider visible={!active && !immersive}>
+      <WallpaperProvider visible={false}>
         {!immersive && <TitleBar />}
         <main className="main">
           {view === "settings" ? (
@@ -166,6 +169,7 @@ function Main() {
         </main>
       </WallpaperProvider>
       <ConfirmDialog />
+      <AccountModal />
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

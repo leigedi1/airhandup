@@ -26,6 +26,41 @@ data class Relay(
     companion object {
         const val MAX_EXTRA = 16
         const val MAX_NAME = 60
+        const val DEFAULT_PORT = 4433
+
+        /** 智能解析中转输入：自动去协议头、默认补 :4433、解析 host:port#fingerprint 或空格分隔的指纹 */
+        fun parseSmartInput(raw: String): Pair<String, String>? {
+            val input = raw.trim()
+            if (input.isEmpty()) return null
+            var addrPart = input
+            var fpPart = ""
+            val hashIdx = input.indexOf('#')
+            if (hashIdx >= 0) {
+                addrPart = input.substring(0, hashIdx).trim()
+                fpPart = input.substring(hashIdx + 1).trim()
+            } else {
+                val parts = input.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (parts.size > 1) {
+                    addrPart = parts[0]
+                    fpPart = parts.drop(1).joinToString("")
+                }
+            }
+            addrPart = addrPart.replace(Regex("^(?:udp|airhand|https?)://", RegexOption.IGNORE_CASE), "")
+                .trimEnd('/')
+                .trim()
+            if (addrPart.isEmpty()) return null
+            val server = when {
+                addrPart.startsWith("[") && addrPart.endsWith("]") -> "$addrPart:$DEFAULT_PORT"
+                ':' !in addrPart -> "$addrPart:$DEFAULT_PORT"
+                else -> addrPart
+            }
+            if (!validAddress(server)) return null
+            val fp = normalizeFp(fpPart) ?: return null
+            return server to fp
+        }
+
+        fun formatShare(server: String, fingerprint: String): String =
+            if (fingerprint.isNotBlank()) "$server#$fingerprint" else server
 
         fun validAddress(value: String): Boolean {
             val s = value.trim()

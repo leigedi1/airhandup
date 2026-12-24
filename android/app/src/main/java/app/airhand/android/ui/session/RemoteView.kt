@@ -531,7 +531,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
      * 直通（控制手机）不画光标，系统指针照常显示；抓住鼠标时系统自己会隐藏
      */
     override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
-        if (interactive && showCursor && editor == null && content.contains(event.getX(pointerIndex), event.getY(pointerIndex))) {
+        if (interactive && (showCursor || !localCursor) && editor == null && content.contains(event.getX(pointerIndex), event.getY(pointerIndex))) {
             return PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
         }
         return super.onResolvePointerIcon(event, pointerIndex)

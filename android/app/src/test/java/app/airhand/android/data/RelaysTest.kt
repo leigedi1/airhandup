@@ -99,4 +99,15 @@ class RelaysTest {
         assertEquals(laptop, saved.get(workId))
         assertEquals(desk, saved.get(homeId))
     }
+
+    @Test fun smartRelayParsingAndShareFormat() {
+        assertEquals("relay.example.com:4433" to "", Relay.parseSmartInput("relay.example.com"))
+        assertEquals("1.2.3.4:4433" to "", Relay.parseSmartInput("udp://1.2.3.4/"))
+        assertEquals("[2001:db8::1]:4433" to "", Relay.parseSmartInput("[2001:db8::1]"))
+        assertEquals("relay.example.com:5000" to a, Relay.parseSmartInput("https://relay.example.com:5000#$a"))
+        assertNull(Relay.parseSmartInput(""))
+        assertNull(Relay.parseSmartInput("relay.example.com#bad"))
+        assertEquals("1.2.3.4:4433#$a", Relay.formatShare("1.2.3.4:4433", a))
+        assertEquals("1.2.3.4:4433", Relay.formatShare("1.2.3.4:4433", ""))
+    }
 }

@@ -219,9 +219,43 @@ object UpdateCheck {
         current: AppVersion,
         proxy: String,
         key: String,
+        customUrl: String? = null,
         fetch: (url: String, api: Boolean) -> String,
     ): UpdateRelease? {
         if (proxy.isNotEmpty() && (key.isEmpty() || UpdateProxy.normalize(proxy) != proxy)) throw InvalidManifest()
+        if (customUrl != null) {
+            val releases = JSONArray(fetch("$customUrl/releases.json", true))
+            val wanted = if (channel == UpdateChannel.STABLE) {
+                (0 until releases.length()).mapNotNull { releases.optJSONObject(it) }.filter { !it.optBoolean("prerelease") }
+            } else {
+                (0 until releases.length()).mapNotNull { releases.optJSONObject(it) }
+            }
+            var best: Pair<AppVersion, UpdateRelease>? = null
+            for (rel in wanted) {
+                val tag = rel.optString("tag_name")
+                val ver = AppVersion.parse(tag) ?: continue
+                if (ver <= current) continue
+                val assetName = "Airhand_${ver}_android.apk"
+                val assets = rel.optJSONArray("assets") ?: continue
+                val asset = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                    .firstOrNull { it.optString("name") == assetName } ?: continue
+                val url = asset.optString("browser_download_url")
+                if (!url.startsWith("$customUrl/")) continue
+                val digest = asset.optString("digest").removePrefix("sha256:").lowercase().takeIf { it.length == 64 }
+                val r = UpdateRelease(
+                    version = ver.toString(),
+                    prerelease = rel.optBoolean("prerelease"),
+                    page = rel.optString("html_url").ifEmpty { "$customUrl/" },
+                    assetName = assetName,
+                    url = url,
+                    size = asset.optLong("size"),
+                    sha256 = digest,
+                    sums = null,
+                )
+                if (best == null || ver > best.first) best = ver to r
+            }
+            return best?.second
+        }
         val api = "${proxy}https://api.github.com/repos/$repo/releases"
         val releases = when (channel) {
             UpdateChannel.STABLE -> JSONArray().put(JSONObject(fetch("$api/latest", true)))
@@ -263,7 +297,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     }
 
     /** 这个构建有更新源 */
-    val enabled: Boolean get() = REPO != null
+    val enabled: Boolean get() = CUSTOM_URL != null || REPO != null
 
     val supportsProxy: Boolean get() = BuildConfig.UPDATE_PUBLIC_KEY.isNotEmpty()
 
@@ -422,7 +456,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     }
 
     private fun findUpdate(repo: String, channel: UpdateChannel, proxy: String): UpdateRelease? {
-        return UpdateCheck.check(repo, channel, CURRENT, proxy, BuildConfig.UPDATE_PUBLIC_KEY) { url, api ->
+        return UpdateCheck.check(repo, channel, CURRENT, proxy, BuildConfig.UPDATE_PUBLIC_KEY, CUSTOM_URL) { url, api ->
             val c = open(url, if (api) "application/vnd.github+json" else null)
             try {
                 c.text(if (api) 8 shl 20 else 64 shl 10)
@@ -571,6 +605,9 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
         /** APK 不会有这么大：超过了就不是它 */
         internal const val MAX_SIZE = 512L shl 20
+
+        /** 自建更新服务器（构建时的 AIRHAND_UPDATE_URL），优先于 GitHub Releases */
+        val CUSTOM_URL: String? = BuildConfig.UPDATE_URL.trim().trimEnd('/').takeIf { it.startsWith("https://") }
 
         /** 更新源：构建时的 AIRHAND_UPDATE_REPO，没有设置（或者格式不对）时为 null：不检查更新 */
         val REPO: String? = BuildConfig.UPDATE_REPO.trim().takeIf { UpdateCheck.validRepo(it) }

@@ -257,6 +257,8 @@ export const setAutoPrivacy = (id: devices.DeviceId, autoPrivacy: boolean) =>
   setDevices(devices.patchDevice(store.get().devices, id, { autoPrivacy }));
 export const setAutoHostMute = (id: devices.DeviceId, autoHostMute: boolean) =>
   setDevices(devices.patchDevice(store.get().devices, id, { autoHostMute }));
+export const setDeviceQuality = (id: devices.DeviceId, quality: QualitySettings | null) =>
+  setDevices(devices.patchDevice(store.get().devices, id, { quality }));
 export const forgetDevice = (id: devices.DeviceId) => setDevices(devices.forgetDevice(store.get().devices, id));
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
 

@@ -28,7 +28,7 @@ function initial(): ThemePref {
   } catch {
     // 浏览器不让用存储：使用默认外观
   }
-  return "dark";
+  return "light";
 }
 
 let pref: ThemePref = initial();

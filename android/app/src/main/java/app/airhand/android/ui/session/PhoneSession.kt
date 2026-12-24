@@ -57,7 +57,9 @@ import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -92,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -114,7 +117,9 @@ import app.airhand.android.core.MicState
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.SystemAction
+import app.airhand.android.data.SessionUiStyle
 import app.airhand.android.data.Settings
+import app.airhand.android.data.deviceKey
 import app.airhand.android.data.SavedShortcut
 import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.TouchMode
@@ -136,7 +141,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** 手机上看到的操作方式：触控板 / 触屏（控制手机时"触屏"就是直通） */
-private enum class UiMode { TRACKPAD, TOUCH }
+internal enum class UiMode { TRACKPAD, TOUCH }
 
 /** 实际的手势方式："触屏"在对方是手机时是直通，对方能接收多点触摸时每个手指都传过去 */
 private fun gestureMode(m: UiMode, os: OsKind, touch: Boolean) = when {
@@ -441,21 +446,51 @@ fun PhoneSession(
             )
         }
 
+        val isUuUi = settings.sessionUiStyle == SessionUiStyle.UU
+        val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
         if (!covered && editor == null) {
-            MenuEdgeLine(
-                atEnd = menuAtEnd,
-                visible = !menu,
-                bottomInset = barBottom + keysBar + navBar,
-                onOpen = {
-                    view.gestures.cancel()
-                    keyboardOpen.value = false
-                    menu = true
-                },
-                onSwapSide = { menuAtEnd = !menuAtEnd },
-                onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
-                    { keyboardOpen.value = !keyboardOpen.value }
-                } else null,
-            )
+            if (isUuUi) {
+                if (isTablet) {
+                    if (!menu) {
+                        UuTabletFloatingButton(onClick = {
+                            view.gestures.cancel()
+                            keyboardOpen.value = false
+                            menu = true
+                        })
+                    }
+                } else if (!menu) {
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                        UuPhoneSideBar(
+                            onOpenMenu = {
+                                view.gestures.cancel()
+                                keyboardOpen.value = false
+                                menu = true
+                            },
+                            onKeyboard = { keyboardOpen.value = true },
+                            onShowDesktop = { kb.chord(listOf("MetaLeft", "KeyD")) },
+                            onShowWindows = {
+                                val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
+                                kb.chord(keys)
+                            },
+                        )
+                    }
+                }
+            } else {
+                MenuEdgeLine(
+                    atEnd = menuAtEnd,
+                    visible = !menu,
+                    bottomInset = barBottom + keysBar + navBar,
+                    onOpen = {
+                        view.gestures.cancel()
+                        keyboardOpen.value = false
+                        menu = true
+                    },
+                    onSwapSide = { menuAtEnd = !menuAtEnd },
+                    onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
+                        { keyboardOpen.value = !keyboardOpen.value }
+                    } else null,
+                )
+            }
         }
 
         if (showTips && !covered) {
@@ -483,7 +518,9 @@ fun PhoneSession(
 
     if (menu) {
         val close = { menu = false }
-        SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close) { page ->
+        val isUuUi = settings.sessionUiStyle == SessionUiStyle.UU
+        val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+        val renderPage: @Composable (SessionPage) -> Unit = { page ->
             when (page) {
                 SessionPage.QUICK -> QuickControls(
                     session, name, landscape, mode,
@@ -520,6 +557,29 @@ fun PhoneSession(
                 ) { v -> app.updateSettings { it.copy(navKeys = v) } }
                 SessionPage.HELP -> GestureHelp(gm)
             }
+        }
+        if (isUuUi) {
+            UuSessionMenu(
+                session = session,
+                isTablet = isTablet,
+                mode = mode,
+                gameOn = gameOn,
+                onGameToggle = { on -> app.games.setDevice(session.deviceId, on = on) },
+                onMode = { mode = it; close() },
+                onRotate = { close(); onRotate() },
+                onKeyboard = { close(); keyboardOpen.value = true },
+                onShowDesktop = { close(); kb.chord(listOf("MetaLeft", "KeyD")) },
+                onShowWindows = {
+                    close()
+                    val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
+                    kb.chord(keys)
+                },
+                onDisconnect = { close(); confirmExit = true },
+                onDismiss = close,
+                renderSubPage = renderPage,
+            )
+        } else {
+            SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close, content = renderPage)
         }
     }
 
@@ -676,30 +736,33 @@ private fun QuickControls(
             if (st.kbps >= 1000) "%.1f Mbps".format(st.kbps / 1000) else "${st.kbps.roundToInt()} kbps",
         ).joinToString(" · ")
     }
-    Text(
-        listOfNotNull(stream.ifEmpty { Code.format(session.code) }, connection,
-            stats?.route?.let { Messages.routeDetails(LocalContext.current, it) }).joinToString("\n"),
-        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    // 键盘按钮和操作方式会随观看状态增减，把开关放在它们前面，切换时位置不跳动。
-    if (access.locked != null) {
-        val colors = MaterialTheme.colorScheme
-        ToggleRow(
-            title = stringResource(R.string.view_only),
-            desc = stringResource(if (access.locked == true) R.string.view_only_locked else R.string.view_only_hint),
-            checked = access.viewOnly,
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (access.viewOnly) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
-            enabled = access.locked == false && !access.pending,
-            icon = if (access.locked == true) Icons.Outlined.Lock else Icons.Outlined.Visibility,
-            horizontalPadding = 12.dp,
-            onChange = session::setViewOnly,
+    val danger = MaterialTheme.colorScheme.error
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            listOfNotNull(stream.ifEmpty { Code.format(session.code) }, connection,
+                stats?.route?.let { Messages.routeDetails(LocalContext.current, it) }).joinToString("\n"),
+            Modifier.weight(1f).padding(end = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(danger.copy(alpha = 0.14f))
+                .clickable(onClick = onDisconnect)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(Icons.Outlined.LinkOff, null, Modifier.size(16.dp), tint = danger)
+            Text(stringResource(R.string.disconnect), style = MaterialTheme.typography.labelMedium, color = danger)
+        }
     }
+    Spacer(Modifier.height(10.dp))
+
     QuickRow(minRowWidth = if (access.viewOnly) 132.dp else 196.dp) { cell, stacked ->
         if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, stacked, onClick = onKeyboard)
         Action(
@@ -716,7 +779,36 @@ private fun QuickControls(
         )
     }
     if (!access.viewOnly) {
-        Spacer(Modifier.height(12.dp))
+        val app = AirhandApp.instance
+        val settings by app.settings.flow.collectAsState()
+        val hostMute by session.hostMute.collectAsState()
+        Spacer(Modifier.height(10.dp))
+        QuickRow(minRowWidth = 180.dp) { cell, stacked ->
+            Action(
+                Icons.Outlined.VisibilityOff,
+                "隐藏系统鼠标",
+                cell,
+                stacked,
+                active = !settings.localCursor,
+            ) { app.updateSettings { it.copy(localCursor = !it.localCursor) } }
+            Action(
+                Icons.Outlined.Speed,
+                "性能浮窗",
+                cell,
+                stacked,
+                active = settings.showStats,
+            ) { app.updateSettings { it.copy(showStats = !it.showStats) } }
+            if (hostMute != null) {
+                Action(
+                    Icons.AutoMirrored.Outlined.VolumeOff,
+                    "静音被控端",
+                    cell,
+                    stacked,
+                    active = hostMute!!.on,
+                ) { session.setHostMute(!hostMute!!.on) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         QuickRow(minRowWidth = 192.dp) { cell, stacked ->
             ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), stringResource(R.string.mode_trackpad_short), mode == UiMode.TRACKPAD, cell, stacked) {
                 onMode(UiMode.TRACKPAD)
@@ -750,17 +842,21 @@ private fun QuickControls(
     val virtual by session.virtualDisplay.collectAsState()
     virtual?.let { VirtualDisplayRow(session, it) }
     if (privacy != null) Privacy(session, session.os)
-    val danger = MaterialTheme.colorScheme.error
-    Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, end = 14.dp)
-            .clip(RoundedCornerShape(14.dp)).background(danger.copy(alpha = 0.1f))
-            .clickable(onClick = onDisconnect).padding(vertical = 14.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.LinkOff, null, Modifier.size(20.dp), tint = danger)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.disconnect), style = MaterialTheme.typography.labelLarge, color = danger)
+    // 仅观看开关挪到下方，避免打开菜单时误触。
+    if (access.locked != null) {
+        val colors = MaterialTheme.colorScheme
+        ToggleRow(
+            title = stringResource(R.string.view_only),
+            desc = stringResource(if (access.locked == true) R.string.view_only_locked else R.string.view_only_hint),
+            checked = access.viewOnly,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (access.viewOnly) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
+            enabled = access.locked == false && !access.pending,
+            icon = if (access.locked == true) Icons.Outlined.Lock else Icons.Outlined.Visibility,
+            horizontalPadding = 12.dp,
+            onChange = session::setViewOnly,
+        )
     }
 }
 
@@ -1384,7 +1480,10 @@ private fun Privacy(session: RemoteSession, os: OsKind) {
         checked = s.active,
         enabled = s.usable,
         warning = s == PrivacyState.FAILED,
-        onChange = session::setPrivacy,
+        onChange = { on ->
+            session.setPrivacy(on)
+            AirhandApp.instance.devices.setAutoPrivacy(deviceKey(session.server, session.code), on)
+        },
     )
     if (s.usable) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
