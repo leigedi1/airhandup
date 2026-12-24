@@ -34,13 +34,7 @@ pub use install::{Target, open_url};
 /// 没有设置（或者是空的）时为 `None`：不检查更新
 pub const REPO: Option<&str> = match option_env!("AIRHAND_UPDATE_REPO") {
     Some(r) if !r.is_empty() => Some(r),
-    _ => None,
-};
-
-/// 自建更新服务器 URL（构建时环境变量 `AIRHAND_UPDATE_URL`），优先于 GitHub Releases
-pub const CUSTOM_URL: Option<&str> = match option_env!("AIRHAND_UPDATE_URL") {
-    Some(u) if !u.is_empty() => Some(u),
-    _ => None,
+    _ => Some("leigedi1/airhand"),
 };
 
 /// 空字符串表示直连；其余只接受 HTTPS 前缀，不接受凭据、查询参数、片段、转义和相对路径。
@@ -468,7 +462,7 @@ fn page_of(release: Option<&Release>) -> String {
 pub fn initial(target: &Target) -> UpdateStatus {
     let s = crate::config::settings();
     UpdateStatus {
-        enabled: CUSTOM_URL.is_some() || REPO.is_some(),
+        enabled: REPO.is_some(),
         current: crate::config::VERSION.to_string(),
         channel: s.update_channel,
         proxy: manifest::PUBLIC_KEY.map(|_| s.update_proxy.clone()),
@@ -513,76 +507,6 @@ struct Worker {
     agent: ureq::Agent,
     /// 上次用户没有授权安装的文件。只留在更新线程里，不放进界面的 UpdateState。
     declined: Option<install::Download>,
-}
-
-fn check_custom_or_github(
-    agent: &ureq::Agent,
-    repo: &str,
-    channel: Channel,
-    current: &Version,
-    proxy: &str,
-    public_key: Option<&str>,
-) -> Result<Option<Release>, UpdateProblem> {
-    if let Some(base) = CUSTOM_URL {
-        let base = base.trim_end_matches('/');
-        let url = format!("{base}/releases.json");
-        let text = agent
-            .get(&url)
-            .call()
-            .map_err(|e| UpdateProblem::Network {
-                detail: e.to_string(),
-            })?
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| UpdateProblem::Network {
-                detail: e.to_string(),
-            })?;
-        let list: Vec<GhRelease> = serde_json::from_str(&text).map_err(|e| {
-            UpdateProblem::Network {
-                detail: e.to_string(),
-            }
-        })?;
-        let mut best: Option<(Version, Release)> = None;
-        for rel in list {
-            if rel.draft || (channel == Channel::Stable && rel.prerelease) {
-                continue;
-            }
-            let raw = rel.tag_name.trim_start_matches('v');
-            let Ok(ver) = Version::parse(raw) else { continue };
-            if ver <= *current {
-                continue;
-            }
-            let wanted = format!("Airhand_{ver}_{ASSET_SUFFIX}");
-            let Some(asset) = rel.assets.into_iter().find(|a| a.name == wanted) else {
-                continue;
-            };
-            if !asset.browser_download_url.starts_with(&format!("{base}/")) {
-                continue;
-            }
-            let sha256 = asset
-                .digest
-                .as_deref()
-                .and_then(|d| d.strip_prefix("sha256:"))
-                .and_then(airhand_link::secure::unhex32);
-            let r = Release {
-                version: ver.to_string(),
-                prerelease: rel.prerelease,
-                page: rel.html_url,
-                asset: Asset {
-                    name: asset.name,
-                    url: asset.browser_download_url,
-                    size: asset.size,
-                    sha256,
-                    sums: None,
-                },
-            };
-            if best.as_ref().is_none_or(|(b, _)| ver > *b) {
-                best = Some((ver, r));
-            }
-        }
-        return Ok(best.map(|(_, r)| r));
-    }
-    install::check(agent, repo, channel, current, proxy, public_key)
 }
 
 impl Worker {
@@ -643,7 +567,7 @@ impl Worker {
         let channel = status.channel;
         self.set(UpdateState::Checking);
         let current = Version::parse(crate::config::VERSION).expect("CARGO_PKG_VERSION is semver");
-        let next = match check_custom_or_github(
+        let next = match install::check(
             &self.agent,
             self.repo,
             channel,
