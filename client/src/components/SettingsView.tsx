@@ -402,7 +402,8 @@ export function ToggleRow({
         {desc && <div className="row-desc" id={`${id}-hint`}>{desc}</div>}
         {children}
       </div>
-      <div className="row-control">
+      <div className="row-control" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span className="muted small">{(waitForHost ? checked : pending ?? checked) ? "开" : "关"}</span>
         <input
           id={id}
           type="checkbox"

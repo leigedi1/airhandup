@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { closeTab, fmtCode, setAutoPrivacy, toggleFullscreen } from "../lib/actions";
+import { closeTab, fmtCode, setAutoHostMute, setAutoPrivacy, toggleFullscreen } from "../lib/actions";
 import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
@@ -31,7 +31,6 @@ import {
   IconMonitor,
   IconMouse,
   IconPointer,
-  IconPopIn,
   IconPopOut,
   IconPower,
   IconShield,
@@ -46,7 +45,6 @@ import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { SessionToolbar } from "./SessionToolbar";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
-import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
 import { ApplicationPicker, ApplicationStatus, DetachedApplication } from "./ApplicationPanel";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { SignalTimer, useSessionElapsed } from "./TitleBar";
@@ -485,90 +483,111 @@ function ControlCenter({
         <div className="uu-cc-submenu">
           {sub === "display" && (
             <div className="uu-cc-display">
-              {!s.extension && s.displays.length > 0 && (
-                <div className="uu-cc-section">
+              {!s.extension && s.displays.length > 1 && (
+                <>
                   {s.displays.map((d) => {
-                    const popped = s.isPopped(d.index);
-                    const canPop = s.canPopOut(d.index);
+                    const active = showingAll ? s.shown.includes(d.index) : d.index === s.currentDisplay;
                     return (
-                      <div key={d.index} className="dd-row">
-                        <button
-                          type="button"
-                          className={`dd-item ${(showingAll ? s.shown.includes(d.index) : d.index === s.currentDisplay) ? "active" : ""}`}
-                          onClick={() => {
-                            if (popped) {
-                              s.focusPopout(d.index);
-                              onClose();
-                              return;
-                            }
-                            s.selectDisplay(d.index);
-                            onClose();
-                          }}
-                        >
-                          <span>
-                            {t("session.display", { n: d.index + 1 })}
-                            {d.primary ? t("session.primary") : ""}
-                          </span>
-                          <span className="muted small">{d.width}×{d.height}</span>
-                        </button>
-                        {(popped || canPop) && (
-                          <button
-                            type="button"
-                            className="dd-icon"
-                            title={popped ? t("session.popIn") : t("session.popOut")}
-                            onClick={() => {
-                              if (popped) s.dockDisplay(d.index);
-                              else if (!s.popOut(d.index)) setToast(t("session.popOutFailed"));
-                              onClose();
-                            }}
-                          >
-                            {popped ? <IconPopIn size={16} /> : <IconPopOut size={16} />}
-                          </button>
-                        )}
-                      </div>
+                      <button
+                        key={d.index}
+                        type="button"
+                        className={`uu-cc-sub-item ${active ? "active" : ""}`}
+                        onClick={() => {
+                          s.selectDisplay(d.index);
+                          onClose();
+                        }}
+                      >
+                        <span className="uu-cc-radio">{active ? "•" : ""}</span>
+                        <span className="ellipsis">
+                          {t("session.display", { n: d.index + 1 })}
+                          {d.width > 0 ? ` (${d.width}×${d.height})` : ""}
+                        </span>
+                      </button>
                     );
                   })}
-                  {s.canShowAll && (
-                    <label className="dd-item toggle">
-                      <span>{t("session.showAll")}</span>
-                      <input
-                        type="checkbox"
-                        className="switch"
-                        checked={s.allDisplays}
-                        onChange={(e) => s.setAllDisplays(e.target.checked)}
-                      />
-                    </label>
-                  )}
-                </div>
+                  <div className="uu-cc-sep" />
+                </>
+              )}
+              <button
+                type="button"
+                className={`uu-cc-sub-item ${s.scaleMode === "fit" ? "active" : ""}`}
+                onClick={() => {
+                  s.setScaleMode("fit", 1);
+                  onClose();
+                }}
+              >
+                <span className="uu-cc-radio">{s.scaleMode === "fit" ? "•" : ""}</span>
+                <span>跟随当前显示屏</span>
+              </button>
+              <button
+                type="button"
+                className={`uu-cc-sub-item ${s.scaleMode === "native" && s.zoom === 1 ? "active" : ""}`}
+                onClick={() => {
+                  s.setScaleMode("native", 1);
+                  onClose();
+                }}
+              >
+                <span className="uu-cc-radio">{s.scaleMode === "native" && s.zoom === 1 ? "•" : ""}</span>
+                <span>跟随被控端{curDisp && curDisp.width > 0 ? ` (${curDisp.width}×${curDisp.height})` : ""}</span>
+              </button>
+              <div className="uu-cc-sep" />
+              {[1, 1.25, 1.5, 1.75].map((z) => {
+                const active = s.scaleMode === "native" && s.zoom === z;
+                return (
+                  <button
+                    key={z}
+                    type="button"
+                    className={`uu-cc-sub-item ${active ? "active" : ""}`}
+                    onClick={() => {
+                      s.setScaleMode("native", z);
+                      onClose();
+                    }}
+                  >
+                    <span className="uu-cc-radio">{active ? "•" : ""}</span>
+                    <span>缩放 {Math.round(z * 100)}%{z === 1 ? "（推荐）" : ""}</span>
+                  </button>
+                );
+              })}
+              {s.extension && s.extensionRotatable && (
+                <>
+                  <div className="uu-cc-sep" />
+                  {ORIENTATIONS.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`uu-cc-sub-item ${s.extensionOrientation === mode ? "active" : ""}`}
+                      onClick={() => s.setExtensionOrientation(mode)}
+                    >
+                      <span className="uu-cc-radio">{s.extensionOrientation === mode ? "•" : ""}</span>
+                      <span>{t(`extension.${mode}`)}</span>
+                    </button>
+                  ))}
+                </>
               )}
               {(s.virtualDisplay || s.virtualLayout) && (
-                <div className="uu-cc-section">
+                <>
+                  <div className="uu-cc-sep" />
                   <VirtualDisplayPanel
                     s={s}
                     key={JSON.stringify(s.virtualLayout?.monitors.length ? s.virtualLayout.monitors : s.virtualDisplay?.settings)}
                   />
-                </div>
+                </>
               )}
-              {s.extension && (
-                <div className="uu-cc-section">
-                  {s.extensionPositionSupported && (
-                    <ExtensionPositionPicker
-                      value={s.extension.position}
-                      disabled={!live || s.extensionState !== "on" || s.extensionShared}
-                      onChange={(position) => s.setExtensionPosition(position)}
-                    />
-                  )}
-                  {s.extensionRotatable && ORIENTATIONS.map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`dd-item ${s.extensionOrientation === mode ? "active" : ""}`}
-                      onClick={() => s.setExtensionOrientation(mode)}
-                    >
-                      {t(`extension.${mode}`)}
-                    </button>
-                  ))}
-                </div>
+              {s.canPopOut(s.currentDisplay) && (
+                <>
+                  <div className="uu-cc-sep" />
+                  <button
+                    type="button"
+                    className="uu-cc-sub-item"
+                    onClick={() => {
+                      if (!s.popOut(s.currentDisplay)) setToast(t("session.popOutFailed"));
+                      onClose();
+                    }}
+                  >
+                    <span className="uu-cc-radio"><IconPopOut size={14} /></span>
+                    <span>{t("session.popOut")}</span>
+                  </button>
+                </>
               )}
             </div>
           )}
@@ -679,45 +698,80 @@ function ControlCenter({
           )}
 
           {sub === "security" && (
-            <div className="uu-cc-section">
+            <div className="uu-cc-security">
+              {s.hostMute !== null && !s.application && (
+                <button
+                  type="button"
+                  className="uu-cc-check-item"
+                  onClick={() => {
+                    const next = !s.hostMute;
+                    s.setHostMute(next);
+                    setAutoHostMute(s, next);
+                  }}
+                >
+                  <span className="uu-cc-check">{s.hostMute ? "✓" : ""}</span>
+                  <span className="uu-cc-check-text">
+                    <span className="uu-cc-check-title">被控端静音运行</span>
+                    <span className="uu-cc-check-desc">
+                      {s.hostMute ? "被控端已静音。关闭后恢复被控端声音设置。" : "开启后自动静音被控端。"}
+                    </span>
+                  </span>
+                </button>
+              )}
               {s.privacyState !== null && (
-                <label className="dd-item toggle">
-                  <span>{t("privacy.toggle")}</span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.privacyWanted}
+                <>
+                  <div className="uu-cc-sep" />
+                  <button
+                    type="button"
+                    className="uu-cc-check-item"
                     disabled={!privacyUsable(s)}
-                    onChange={(e) => {
-                      const next = e.target.checked;
+                    onClick={() => {
+                      const next = !s.privacyWanted;
                       s.setPrivacy(next);
                       setAutoPrivacy(s, next);
                     }}
-                  />
-                </label>
+                  >
+                    <span className="uu-cc-check">{s.privacyWanted ? "✓" : ""}</span>
+                    <span className="uu-cc-check-text">
+                      <span className="uu-cc-check-title">被控端防窥模式</span>
+                      <span className="uu-cc-check-desc">
+                        {s.privacyWanted ? "被控端屏幕已防护，遮挡屏幕内容。" : "开启后遮挡被控端屏幕内容。"}
+                      </span>
+                    </span>
+                  </button>
+                </>
               )}
               {live && s.viewOnlyLocked === false && (
-                <label className="dd-item toggle">
-                  <span>{t("connect.viewOnly")}</span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.viewOnly}
+                <>
+                  <div className="uu-cc-sep" />
+                  <button
+                    type="button"
+                    className="uu-cc-check-item"
                     disabled={s.viewOnlyPending}
-                    onChange={(e) => s.setViewOnly(e.target.checked)}
-                  />
-                </label>
+                    onClick={() => s.setViewOnly(!s.viewOnly)}
+                  >
+                    <span className="uu-cc-check">{s.viewOnly ? "✓" : ""}</span>
+                    <span className="uu-cc-check-text">
+                      <span className="uu-cc-check-title">仅观看模式</span>
+                      <span className="uu-cc-check-desc">仅查看画面，不发送键鼠操作。</span>
+                    </span>
+                  </button>
+                </>
               )}
               {s.mode === "desktop" && (
-                <label className="dd-item toggle">
-                  <span>{t("session.clipSync")}</span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.clipboardSync}
-                    onChange={(e) => s.setClipboardSync(e.target.checked)}
-                  />
-                </label>
+                <>
+                  <div className="uu-cc-sep" />
+                  <button
+                    type="button"
+                    className="uu-cc-check-item"
+                    onClick={() => s.setClipboardSync(!s.clipboardSync)}
+                  >
+                    <span className="uu-cc-check">{s.clipboardSync ? "✓" : ""}</span>
+                    <span className="uu-cc-check-text">
+                      <span className="uu-cc-check-title">{t("session.clipSync")}</span>
+                    </span>
+                  </button>
+                </>
               )}
             </div>
           )}

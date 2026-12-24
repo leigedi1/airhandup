@@ -45,6 +45,8 @@ import {
   IconWinRestore,
 } from "./Icons";
 import { Logo } from "./Logo";
+import { fmtKbps } from "./QualityPanel";
+import { CODEC_LABEL } from "../lib/presets";
 import { QuickRelayPopover } from "./QuickRelayPopover";
 
 /** 按下标题栏里的按钮时不抢走远程画面或输入框的焦点 */
@@ -82,23 +84,93 @@ export function useSessionElapsed(s: RemoteSession | undefined): string {
   return formatDuration(Date.now() - startedRef.current.at);
 }
 
-/** 四格信号强度图标 + 会话时长 */
+/** 四格信号强度图标 + 会话时长（点击弹出网络与编解码详情卡片） */
 export function SignalTimer({ s }: { s: RemoteSession }) {
   useSession(s);
   const elapsed = useSessionElapsed(s);
-  const rtt = s.stats.rttMs != null ? Math.round(s.stats.rttMs) : null;
+  const showHud = useStore((st) => st.showHud);
+  const appVer = useStore((st) => st.app?.version ?? "0.5.10");
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const st = s.stats;
+  const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
   const level = rtt == null ? 0 : rtt < 50 ? 4 : rtt < 100 ? 3 : rtt < 180 ? 2 : 1;
   const tone = rtt == null ? "muted" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
+  const bars = (
+    <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+      <rect x="0" y="8" width="2.8" height="4" rx="1" className={level >= 1 ? "lit" : ""} />
+      <rect x="4.3" y="5.5" width="2.8" height="6.5" rx="1" className={level >= 2 ? "lit" : ""} />
+      <rect x="8.6" y="3" width="2.8" height="9" rx="1" className={level >= 3 ? "lit" : ""} />
+      <rect x="12.9" y="0.5" width="2.8" height="11.5" rx="1" className={level >= 4 ? "lit" : ""} />
+    </svg>
+  );
+
   return (
-    <span className={`uu-signal-timer ${tone}`} title={rtt != null ? `${rtt} ms` : undefined}>
-      <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
-        <rect x="0" y="8" width="2.8" height="4" rx="1" className={level >= 1 ? "lit" : ""} />
-        <rect x="4.3" y="5.5" width="2.8" height="6.5" rx="1" className={level >= 2 ? "lit" : ""} />
-        <rect x="8.6" y="3" width="2.8" height="9" rx="1" className={level >= 3 ? "lit" : ""} />
-        <rect x="12.9" y="0.5" width="2.8" height="11.5" rx="1" className={level >= 4 ? "lit" : ""} />
-      </svg>
-      <span className="uu-timer">{elapsed}</span>
-    </span>
+    <div className="uu-sig-anchor" ref={ref} data-tauri-drag-region="false">
+      <button
+        type="button"
+        className={`uu-signal-timer uu-signal-btn ${tone} ${open ? "open" : ""}`}
+        title={rtt != null ? `网络延时：${rtt} ms` : "网络状态"}
+        aria-expanded={open}
+        onMouseDown={keepFocus}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {bars}
+        <span className="uu-timer">{elapsed}</span>
+      </button>
+      {open && (
+        <div className="uu-stats-popover" role="dialog" aria-label="网络与画面状态">
+          <div className="uu-sp-head">
+            <span className={`uu-signal-timer ${tone}`}>{bars}</span>
+            <span>网络延时：{rtt != null ? `${rtt} ms` : "—"}</span>
+          </div>
+          <div className="uu-sp-group">
+            <div className="uu-sp-row"><span>帧延时：</span><span>{s.syncActive ? `${Math.round(s.syncStats.videoDelayMs)} ms` : "—"}</span></div>
+            <div className="uu-sp-row"><span>帧率：</span><span>{Math.round(st.fps)} fps</span></div>
+            <div className="uu-sp-row"><span>带宽占用：</span><span>{fmtKbps(st.kbps)}</span></div>
+            <div className="uu-sp-row"><span>分辨率：</span><span>{st.width > 0 ? `${st.width}×${st.height}` : "—"}</span></div>
+          </div>
+          <div className="uu-sp-sep" />
+          <div className="uu-sp-group">
+            <div className="uu-sp-row"><span>加密通道：</span><span>{st.direct === true ? "UDP P2P" : st.direct === false ? "中转转发" : "—"}</span></div>
+            <div className="uu-sp-row"><span>被控端系统：</span><span>{s.hostOs || "—"}</span></div>
+            <div className="uu-sp-row"><span>客户端版本：</span><span>{appVer}</span></div>
+          </div>
+          <div className="uu-sp-sep" />
+          <div className="uu-sp-group">
+            <div className="uu-sp-row"><span>编解码器：</span><span>{s.encoder ? (s.encoder.hardware ? "硬件编码" : "软件编码") : "—"}</span></div>
+            <div className="uu-sp-row"><span>编码模式：</span><span>{s.encoder ? CODEC_LABEL[s.encoder.codec] : "—"}</span></div>
+          </div>
+          <div className="uu-sp-sep" />
+          <label className="uu-sp-toggle">
+            <span>右下角性能浮窗</span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={showHud}
+              onChange={(e) => store.setShowHud(e.target.checked)}
+            />
+          </label>
+        </div>
+      )}
+    </div>
   );
 }
 
