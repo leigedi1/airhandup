@@ -3,7 +3,7 @@
 // Active session mode: Logo + device name + shield + browser-style display/session tabs + (+) + signal/timer + mic + Control Center + window controls.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { closeTab, fmtCode, syncAccountDevices } from "../lib/actions";
+import { closeTab, fmtCode, setAutoHostMute, setAutoPrivacy, syncAccountDevices } from "../lib/actions";
 import { useT } from "../lib/i18n";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
@@ -225,7 +225,11 @@ function SessionTitleBar({ active, sessions }: { active: Session; sessions: Sess
       ? desktop.appWindow?.title ?? t("connect.application")
       : desktop.extension
         ? `${t("connect.extension")} · ${desktop.extension.width}×${desktop.extension.height}`
-        : t("session.display", { n: desktop.currentDisplay + 1 })
+        : (() => {
+            const cur = desktop.displays[desktop.currentDisplay];
+            const info = cur?.width && cur?.height ? ` (${cur.width}×${cur.height})` : cur?.name ? ` (${cur.name})` : "";
+            return `${t("session.display", { n: desktop.currentDisplay + 1 })}${info}`;
+          })()
     : title;
 
   return (
@@ -234,20 +238,25 @@ function SessionTitleBar({ active, sessions }: { active: Session; sessions: Sess
       data-tauri-drag-region="deep"
     >
       <div className="uu-sess-left">
-        <button
-          type="button"
-          className="uu-sess-brand"
-          title={t("tabs.homeTip")}
-          data-tauri-drag-region="false"
-          onMouseDown={keepFocus}
-          onClick={store.goHome}
-        >
-          <Logo size={18} />
-          <span className="uu-sess-device ellipsis">{title}</span>
-          <span className="uu-sess-shield" title={safetyTitle}>
-            <IconShieldCheck size={14} />
-          </span>
-        </button>
+        <div className="uu-sess-brand-wrap" data-tauri-drag-region="false">
+          <button
+            type="button"
+            className="uu-sess-brand"
+            title={t("tabs.homeTip")}
+            onMouseDown={keepFocus}
+            onClick={store.goHome}
+          >
+            <Logo size={18} />
+            <span className="uu-sess-device ellipsis">{title}</span>
+          </button>
+          {desktop ? (
+            <SecurityShieldButton s={desktop} safetyTitle={safetyTitle} />
+          ) : (
+            <span className="uu-sess-shield" title={safetyTitle}>
+              <IconShieldCheck size={14} />
+            </span>
+          )}
+        </div>
 
         <div className="uu-sess-tabs" data-tauri-drag-region="false">
           {showDisplayTabs && desktop
@@ -369,8 +378,117 @@ function SessionTitleBar({ active, sessions }: { active: Session; sessions: Sess
           </button>
         )}
       </div>
-      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
+      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons onClose={() => closeTab(active.id)} />}
     </header>
+  );
+}
+
+function SecurityShieldButton({ s, safetyTitle }: { s: RemoteSession; safetyTitle: string }) {
+  const t = useT();
+  useSession(s);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const protectedOn = s.privacyWanted;
+  return (
+    <div className="uu-sec-anchor" ref={ref}>
+      <button
+        type="button"
+        className={`uu-sess-shield-btn ${protectedOn ? "safe" : "warn"} ${open ? "open" : ""}`}
+        title={protectedOn ? t("session.privacyOn") : safetyTitle}
+        aria-expanded={open}
+        onMouseDown={keepFocus}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <IconShieldCheck size={14} />
+      </button>
+      {open && (
+        <div className="uu-security-popover" role="dialog" aria-label="安全状态">
+          <div className="uu-sec-head">
+            <span className="uu-sec-title">安全状态</span>
+            <span className={`uu-sec-badge ${protectedOn ? "safe" : "warn"}`}>
+              <IconShieldCheck size={12} />
+              <span>{protectedOn ? "已防护" : "需关注"}</span>
+            </span>
+          </div>
+          {s.privacyState !== null && (
+            <label className="uu-sec-row">
+              <span className="uu-sec-icon"><IconShield size={16} /></span>
+              <span className="uu-sec-text">
+                <span className="uu-sec-name">防窥模式</span>
+                <span className="uu-sec-desc">{s.privacyWanted ? "被控端屏幕已防护，遮挡屏幕内容" : "未开启"}</span>
+              </span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={s.privacyWanted}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  s.setPrivacy(next);
+                  setAutoPrivacy(s, next);
+                }}
+              />
+            </label>
+          )}
+          {s.hostMute !== null && !s.application && (
+            <label className="uu-sec-row">
+              <span className="uu-sec-icon"><IconVolumeOff size={16} /></span>
+              <span className="uu-sec-text">
+                <span className="uu-sec-name">被控静音</span>
+                <span className="uu-sec-desc">{s.hostMute ? "已静音" : "未静音"}</span>
+              </span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={s.hostMute}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  s.setHostMute(next);
+                  setAutoHostMute(s, next);
+                }}
+              />
+            </label>
+          )}
+          {s.state === "live" && s.viewOnlyLocked === false && (
+            <label className="uu-sec-row">
+              <span className="uu-sec-icon"><IconEye size={16} /></span>
+              <span className="uu-sec-text">
+                <span className="uu-sec-name">仅观看模式</span>
+                <span className="uu-sec-desc">{s.viewOnly ? "仅查看画面，不发送键鼠操作" : "可远程操控"}</span>
+              </span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={s.viewOnly}
+                disabled={s.viewOnlyPending}
+                onChange={(e) => s.setViewOnly(e.target.checked)}
+              />
+            </label>
+          )}
+          {s.safety && (
+            <div className="uu-sec-foot">
+              <span>安全码：{s.safety}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -562,7 +680,7 @@ function AccountButton() {
 
 // ───────────────────────── 窗口按钮 ─────────────────────────
 
-function WindowButtons() {
+function WindowButtons({ onClose }: { onClose?: () => void }) {
   const t = useT();
   const frame = api.frame!;
   const [maximized, setMaximized] = useState(false);
@@ -590,7 +708,7 @@ function WindowButtons() {
       >
         {maximized ? <IconWinRestore /> : <IconWinMaximize />}
       </button>
-      <button type="button" className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => void frame.close()}>
+      <button type="button" className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => (onClose ? onClose() : void frame.close())}>
         <IconWinClose />
       </button>
     </div>

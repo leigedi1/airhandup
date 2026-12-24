@@ -370,6 +370,12 @@ const activeSessions = () => store.get().sessions.filter((s) => s.state !== "clo
  * 关闭窗口 = 断开所有会话（本机的被控端不受影响，一直在托盘里运行），有会话时先问一下。返回 true 表示直接关
  */
 export function allowClose(): boolean {
+  const st = store.get();
+  const active = st.sessions.find((s) => s.id === st.view);
+  if (active) {
+    closeTab(active.id);
+    return false;
+  }
   const n = activeSessions();
   if (n > 0) {
     store.setConfirm({ kind: "close", sessions: n });
