@@ -101,6 +101,7 @@ interface State {
   /** 第一项是主服务器。选择只影响主页，不改变任何已打开的会话。 */
   servers: RelayState[];
   selectedServer: string;
+  defaultServer: string;
   savingServers: boolean;
   app: AppInfo | null;
   /** 本机的被控端（桌面版）；网页版、还没读到时为 null */
@@ -253,6 +254,7 @@ let state: State = {
   confirm: null,
   servers: [{ ...idleRelay({ server: "", name: "", fingerprint: "" }), link: api }],
   selectedServer: "",
+  defaultServer: "",
   savingServers: false,
   app: null,
   host: null,
@@ -361,10 +363,15 @@ function selectServer(server: string) {
   if (state.servers.some((r) => r.server === server)) set(selection(state.servers, server));
 }
 
+export function isBuiltinServer(server: string, defaultServer: string): boolean {
+  return !!defaultServer && server.toLowerCase() === defaultServer.toLowerCase();
+}
+
 /** 仅地址或固定指纹变了才需要换连接；保存列表、修改名字不影响现有的 Worker。 */
 function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   const [primary, ...previous] = state.servers;
   const server = cfg?.server ?? app.server;
+  const defaultServer = cfg?.defaultServer ?? state.defaultServer;
   // 主服务器的状态由原 WebSocket 上的订阅负责。保存命令返回时它可能已经重连。
   const main = { ...primary, server, fingerprint: cfg?.fingerprint ?? "" };
   const extras = (cfg?.relays ?? []).map((r) => {
@@ -379,6 +386,7 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   const next = servers.some((r) => r.server === wanted) ? wanted : server;
   set({
     app: cfg ? { ...app, server, pinned: !!cfg.fingerprint } : app,
+    defaultServer,
     ...selection(servers, next),
     recent: state.recent.filter((entry) => servers.some((r) => r.server === entry.server)),
   });

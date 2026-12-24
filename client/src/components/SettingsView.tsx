@@ -24,7 +24,7 @@ import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
-import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
+import { isBuiltinServer, serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
 import {
   IconArrowLeft,
@@ -1011,6 +1011,7 @@ function ServerPage() {
   const t = useT();
   const servers = useStore((s) => s.servers);
   const selected = useStore((s) => s.selectedServer);
+  const defaultServer = useStore((s) => s.defaultServer);
   const sessions = useStore((s) => s.sessions);
   const busy = useStore((s) => s.draft.busy || s.savingServers);
   const app = useStore((s) => s.app);
@@ -1031,14 +1032,15 @@ function ServerPage() {
         {app && servers.map((r, index) => {
           const status = serverStatus(r);
           const tone = status === "connected" ? "good" : status === "connecting" ? "warn" : "bad";
+          const builtin = isBuiltinServer(r.server, defaultServer);
           const inUse = sessions.some((s) => s.server === r.server);
           const pinned = index === 0 ? app.pinned : !!r.fingerprint;
           return (
             <Row key={r.server}
-              title={index === 0 && api.serverSettings ? t("server.primary") : r.name || t("server.address")}
+              title={builtin ? "内置默认服务器" : index === 0 && api.serverSettings ? t("server.primary") : r.name || t("server.address")}
               desc={<>
-                <span className="mono">{r.server}</span>
-                {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
+                <span className={builtin ? "muted" : "mono"}>{builtin ? "地址与证书已隐藏（内置节点）" : r.server}</span>
+                {!builtin && !pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
@@ -1050,7 +1052,7 @@ function ServerPage() {
                 : <button className="ghost-btn small" disabled={busy || editing !== null}
                     onClick={() => store.selectServer(r.server)}>{t("server.select")}</button>)}
               {api.serverSettings && <button className="ghost-btn small" disabled={inUse || busy || editing !== null}
-                onClick={() => setEditing(r.server)}>{t("server.edit")}</button>}
+                onClick={() => setEditing(r.server)}>{builtin ? "管理" : t("server.edit")}</button>}
             </Row>
           );
         })}
@@ -1129,6 +1131,53 @@ function ServerForm({ original, onCancel, onSaved }: {
   }
 
   const primary = original === cfg.server;
+  const builtin = !!original && isBuiltinServer(original, cfg.defaultServer);
+  if (builtin) {
+    const deleteBuiltin = async () => {
+      if (store.get().savingServers) return;
+      store.setSavingServers(true);
+      setError(null);
+      try {
+        if (primary) {
+          const [first, ...rest] = cfg.relays;
+          if (first) {
+            await settings.setRelays(rest);
+            onSaved(await settings.set(first.server, first.fingerprint));
+          } else {
+            onSaved(await settings.set("127.0.0.1:4433", ""));
+          }
+        } else {
+          onSaved(await settings.setRelays(cfg.relays.filter((r) => r.server !== original)));
+        }
+      } catch (e) {
+        setError(toProblem(e));
+      } finally {
+        store.setSavingServers(false);
+      }
+    };
+    return (
+      <div className="form">
+        <h3 className="row-title">内置默认服务器</h3>
+        <p className="muted small">
+          为保护服务器安全，内置默认服务器的地址与证书已隐藏且不可修改，你可以删除此节点。
+        </p>
+        {error && (
+          <div className="alert bad" role="alert">
+            <IconWarn size={16} />
+            <span className="alert-text">{problemText(error)}</span>
+          </div>
+        )}
+        <div className="form-actions">
+          <button type="button" className="danger-ghost small" disabled={busy} onClick={() => void deleteBuiltin()}>
+            {t("server.remove")}
+          </button>
+          <button type="button" className="ghost-btn small" disabled={busy} onClick={onCancel}>
+            {t("confirm.cancel")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   const previous = primary ? { ...cfg, name: "" } : cfg.relays.find((r) => r.server === original);
   const server = address.trim();
   const duplicate = [cfg, ...cfg.relays].some((r) => r.server !== original && r.server.toLowerCase() === server.toLowerCase());
@@ -1191,7 +1240,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           aria-describedby={address.trim() && !addressOk ? `${addressId}-error` : undefined}
           className={`text-input mono ${address.trim() && !addressOk ? "invalid" : ""}`}
           value={address}
-          placeholder={cfg.defaultServer}
+          placeholder="relay.example.com:4433"
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"

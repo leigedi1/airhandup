@@ -4,13 +4,14 @@ import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { errorText } from "../lib/messages";
 import { formatRelayShare, parseRelayInput } from "../lib/server-config";
-import { serverStatus, store, useStore } from "../lib/store";
+import { isBuiltinServer, serverStatus, store, useStore } from "../lib/store";
 import { IconCheck, IconClipboard, IconCopy, IconPlus, IconSettings, IconTrash, IconWarn } from "./Icons";
 
 export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
   const t = useT();
   const servers = useStore((s) => s.servers);
   const selected = useStore((s) => s.selectedServer);
+  const defaultServer = useStore((s) => s.defaultServer);
   const sessions = useStore((s) => s.sessions);
   const app = useStore((s) => s.app);
   const saving = useStore((s) => s.savingServers);
@@ -112,9 +113,21 @@ export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
     store.setSavingServers(true);
     try {
       const cfg = await api.serverSettings.get();
-      const nextRelays = cfg.relays.filter((r) => r.server.toLowerCase() !== server.toLowerCase());
-      const saved = await api.serverSettings.setRelays(nextRelays);
-      store.configureServers(app, saved);
+      if (cfg.server.toLowerCase() === server.toLowerCase()) {
+        const [first, ...rest] = cfg.relays;
+        if (first) {
+          await api.serverSettings.setRelays(rest);
+          const saved = await api.serverSettings.set(first.server, first.fingerprint);
+          store.configureServers(app, saved);
+        } else {
+          const saved = await api.serverSettings.set("127.0.0.1:4433", "");
+          store.configureServers(app, saved);
+        }
+      } else {
+        const nextRelays = cfg.relays.filter((r) => r.server.toLowerCase() !== server.toLowerCase());
+        const saved = await api.serverSettings.setRelays(nextRelays);
+        store.configureServers(app, saved);
+      }
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -132,8 +145,9 @@ export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
         {servers.map((r, i) => {
           const st = serverStatus(r);
           const isSelected = r.server === selected;
+          const builtin = isBuiltinServer(r.server, defaultServer);
           const inUse = sessions.some((s) => s.server === r.server);
-          const label = i === 0 ? r.name || t("server.primary") : r.name || r.server;
+          const label = builtin ? "内置默认服务器" : i === 0 ? r.name || t("server.primary") : r.name || r.server;
           return (
             <li key={r.server} className={`uu-relay-item ${isSelected ? "active" : ""}`}>
               <button
@@ -147,20 +161,22 @@ export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
                 <span className={`dot ${st}`} />
                 <span className="uu-relay-item-meta">
                   <span className="uu-relay-item-name ellipsis">{label}</span>
-                  <span className="uu-relay-item-addr mono ellipsis">{r.server}</span>
+                  <span className="uu-relay-item-addr mono ellipsis">{builtin ? "地址与证书已隐藏" : r.server}</span>
                 </span>
                 {isSelected && <IconCheck size={14} className="uu-relay-check" />}
               </button>
-              <button
-                type="button"
-                className="uu-icon-subtle"
-                title={t(copiedServer === r.server ? "uu.relayCopied" : "uu.relayCopyShare")}
-                aria-label={t("uu.relayCopyShare")}
-                onClick={() => void copyShare(r.server, r.fingerprint)}
-              >
-                {copiedServer === r.server ? <IconCheck size={13} /> : <IconCopy size={13} />}
-              </button>
-              {api.serverSettings && i > 0 && !inUse && (
+              {!builtin && (
+                <button
+                  type="button"
+                  className="uu-icon-subtle"
+                  title={t(copiedServer === r.server ? "uu.relayCopied" : "uu.relayCopyShare")}
+                  aria-label={t("uu.relayCopyShare")}
+                  onClick={() => void copyShare(r.server, r.fingerprint)}
+                >
+                  {copiedServer === r.server ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                </button>
+              )}
+              {api.serverSettings && (builtin || i > 0) && !inUse && (
                 <button
                   type="button"
                   className="uu-icon-subtle"

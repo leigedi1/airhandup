@@ -9,6 +9,7 @@ import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
 import {
   controlledBy,
+  isBuiltinServer,
   isDesktop,
   serverStatus,
   showGrid,
@@ -89,7 +90,7 @@ export function SignalTimer({ s }: { s: RemoteSession }) {
   useSession(s);
   const elapsed = useSessionElapsed(s);
   const showHud = useStore((st) => st.showHud);
-  const appVer = useStore((st) => st.app?.version ?? "0.5.11");
+  const appVer = useStore((st) => st.app?.version ?? "1.0.0");
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -620,10 +621,13 @@ function ControlledIndicator() {
 function ServerIndicator() {
   const t = useT();
   const relay = useStore(visibleRelay);
+  const defaultServer = useStore((s) => s.defaultServer);
+  const builtin = isBuiltinServer(relay.server, defaultServer);
   const status = serverStatus(relay);
   const multi = useStore((s) => s.servers.length > 1);
   const [open, setOpen] = useState(false);
-  const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)} · ${relay.server}`;
+  const displayName = builtin ? "内置默认服务器" : (relay.name || relay.server);
+  const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)}${builtin ? " · 内置默认服务器" : ` · ${relay.server}`}`;
   return (
     <div className="uu-relay-anchor">
       <button
@@ -639,7 +643,7 @@ function ServerIndicator() {
         }}
       >
         <span className="dot" />
-        {multi && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
+        {multi && <span className="relay-name ellipsis">{displayName}</span>}
         <span className="pill-text">{t(`server.short.${status}`)}</span>
       </button>
       {open && <QuickRelayPopover onClose={() => setOpen(false)} />}

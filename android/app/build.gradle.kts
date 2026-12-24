@@ -4,12 +4,12 @@ plugins {
 }
 
 // 产品版本与桌面客户端一致（client/src-tauri/tauri.conf.json）；发布时 CI 按 tag 改写（.github/scripts/set-version.mjs）
-val appVersion = "0.02"
+val appVersion = "1.0.0"
 
 /**
- * 独立于桌面端版本号，保持严格递增（高于旧版 0.5.11 的 51199）以便直接覆盖升级。
+ * 独立于桌面端版本号，保持严格递增（高于旧版 0.02 的 51200）以便直接覆盖升级。
  */
-val appVersionCode: Int = 51200
+val appVersionCode: Int = 1_000_099
 
 /** 从仓库根目录 .env（git-ignored）读取默认值，避免把服务器地址写进受跟踪文件 */
 val rootEnv: Map<String, String> by lazy {
