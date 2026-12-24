@@ -4,7 +4,15 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -379,29 +387,43 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val isUuHome = settings.homeUiStyle == SessionUiStyle.UU
     val selectedDevice = if (isUuHome && selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
 
-    if (selectedDevice != null) {
-        val os = OsKind.of(selectedDevice.hostOs)
+    AnimatedContent(
+        targetState = selectedDevice,
+        modifier = modifier,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(240))) togetherWith
+                    (slideOutHorizontally(tween(180)) { -it / 5 } + fadeOut(tween(180)))
+            } else {
+                (slideInHorizontally(tween(220)) { -it / 5 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(200)))
+            }
+        },
+        label = "uu-home-detail",
+    ) { detailDevice ->
+    if (detailDevice != null) {
+        val os = OsKind.of(detailDevice.hostOs)
         UuDeviceDetailScreen(
-            device = selectedDevice,
+            device = detailDevice,
             os = os,
-            online = presence[selectedDevice.code],
-            wallpaper = accountState.wallpapers["${selectedDevice.server.lowercase()}/${selectedDevice.code}"],
-            connecting = busyCode == selectedDevice.code || selectedDevice.code in connectingTerminals,
-            waiting = waitingCode == selectedDevice.code || selectedDevice.code in waitingTerminals,
-            error = if (errorCode == selectedDevice.code && code != selectedDevice.code) visibleError else null,
+            online = presence[detailDevice.code],
+            wallpaper = accountState.wallpapers["${detailDevice.server.lowercase()}/${detailDevice.code}"],
+            connecting = busyCode == detailDevice.code || detailDevice.code in connectingTerminals,
+            waiting = waitingCode == detailDevice.code || detailDevice.code in waitingTerminals,
+            error = if (errorCode == detailDevice.code && code != detailDevice.code) visibleError else null,
             onBack = { selectedDeviceId = null },
-            onConnect = { mode -> go(selectedDevice.code, mode) },
-            onCancel = { cancel(selectedDevice.code) },
-            onAutoPrivacy = { app.devices.setAutoPrivacy(selectedDevice.id, it) },
-            onAutoHostMute = { app.devices.setAutoHostMute(selectedDevice.id, it) },
-            onRename = { renaming = selectedDevice },
+            onConnect = { mode -> go(detailDevice.code, mode) },
+            onCancel = { cancel(detailDevice.code) },
+            onAutoPrivacy = { app.devices.setAutoPrivacy(detailDevice.id, it) },
+            onAutoHostMute = { app.devices.setAutoHostMute(detailDevice.id, it) },
+            onRename = { renaming = detailDevice },
             onCopy = {
-                app.clipboard.write(Code.format(selectedDevice.code))
+                app.clipboard.write(Code.format(detailDevice.code))
                 scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
             },
-            onDelete = { deleting = selectedDevice; selectedDeviceId = null },
+            onDelete = { deleting = detailDevice; selectedDeviceId = null },
         )
-    } else LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             FlowRow(
                 Modifier
@@ -714,6 +736,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 )
             }
         }
+    }
     }
 
     confirming?.let { (device, action) ->
