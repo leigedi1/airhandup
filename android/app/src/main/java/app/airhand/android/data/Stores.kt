@@ -133,6 +133,7 @@ data class Settings(
     val doubleTapKeyboard: Boolean = false,
     /** 远程控制菜单风格：UU 风格 / 原版侧栏 */
     val sessionUiStyle: SessionUiStyle = SessionUiStyle.UU,
+    val homeUiStyle: SessionUiStyle = SessionUiStyle.UU,
     /**
      * 对方把光标画进了画面里时（拖动、缩放窗口等）也画本机的光标：跟手，只是和画面里的那个一起有两个。
      * 关掉时只看画面里的（见 [app.airhand.android.ui.session.RemoteView]）
@@ -211,6 +212,7 @@ data class Settings(
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
         .put("sessionUiStyle", sessionUiStyle.id)
+        .put("homeUiStyle", homeUiStyle.id)
         .put("localCursor", localCursor)
         .put("reverseWheel", reverseWheel)
         .put("wheelSpeed", wheelSpeed)
@@ -250,7 +252,7 @@ data class Settings(
             val d = Settings()
             val preset = Preset.of(o.optString("preset"))
             val tips = o.optJSONArray("tipsSeen")
-            val primary = o.optString("server", d.server).ifBlank { d.server }.trim()
+            val primary = if (o.has("server")) o.optString("server").trim() else d.server.trim()
             val relays = Relay.parseList(o.optJSONArray("relays"), primary)
             return Settings(
                 server = primary,
@@ -276,6 +278,7 @@ data class Settings(
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
                 sessionUiStyle = SessionUiStyle.of(o.optString("sessionUiStyle", d.sessionUiStyle.id)),
+                homeUiStyle = SessionUiStyle.of(o.optString("homeUiStyle", d.homeUiStyle.id)),
                 localCursor = o.optBoolean("localCursor", d.localCursor),
                 reverseWheel = o.optBoolean("reverseWheel", d.reverseWheel),
                 wheelSpeed = o.optInt("wheelSpeed", d.wheelSpeed).takeIf { it in WHEEL_SPEED_MIN..WHEEL_SPEED_MAX } ?: d.wheelSpeed,

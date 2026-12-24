@@ -104,6 +104,7 @@ import app.airhand.android.data.SessionUiStyle
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
+import app.airhand.android.data.isBuiltinServer
 import app.airhand.android.data.relay
 import app.airhand.android.data.selectedRelay
 import app.airhand.android.data.servers
@@ -209,6 +210,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     SectionTitle(stringResource(R.string.cat_keyboard))
                     Toggle(
                         Icons.Outlined.StayCurrentLandscape,
+                        "新版设备主页界面",
+                        "开启后使用分组卡片与壁纸预览详情页；关闭后恢复原版列表",
+                        s.homeUiStyle == SessionUiStyle.UU,
+                    ) { v ->
+                        app.updateSettings { it.copy(homeUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
+                    }
+                    Toggle(
+                        Icons.Outlined.StayCurrentLandscape,
                         "UU 风格远程菜单",
                         "开启后手机端使用右侧常驻栏，平板端使用可吸附悬浮按钮；关闭后使用原版侧栏菜单",
                         s.sessionUiStyle == SessionUiStyle.UU,
@@ -260,16 +269,28 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     SectionTitle(stringResource(R.string.settings_server))
                     for (relay in s.servers) {
                         val selected = relay == s.selectedRelay
-                        val label = if (relay.server == s.server) stringResource(R.string.server_primary) else relay.label
-                        val detail = listOfNotNull(
-                            relay.server.takeUnless { it == label },
-                            if (selected) Messages.server(ctx, server) else null,
-                            when {
-                                relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
-                                relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
-                                else -> stringResource(R.string.fingerprint_none)
-                            },
-                        ).joinToString("\n")
+                        val builtin = isBuiltinServer(relay.server)
+                        val label = when {
+                            builtin -> "内置默认服务器"
+                            relay.server == s.server -> stringResource(R.string.server_primary)
+                            else -> relay.label
+                        }
+                        val detail = if (builtin) {
+                            listOfNotNull(
+                                "地址与证书已隐藏（内置节点）",
+                                if (selected) Messages.server(ctx, server) else null,
+                            ).joinToString("\n")
+                        } else {
+                            listOfNotNull(
+                                relay.server.takeUnless { it == label },
+                                if (selected) Messages.server(ctx, server) else null,
+                                when {
+                                    relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
+                                    relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
+                                    else -> stringResource(R.string.fingerprint_none)
+                                },
+                            ).joinToString("\n")
+                        }
                         Item(Icons.Outlined.Dns, label, detail) { editingServer = relay.server }
                     }
                     if (s.relays.size < Relay.MAX_EXTRA) {
@@ -670,6 +691,47 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
     val app = AirhandApp.instance
     val old = original?.let { settings.relay(it) }
     val primary = original == settings.server
+    val builtin = original != null && isBuiltinServer(original)
+    if (builtin && original != null) {
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
+        if (confirmDelete) {
+            ConfirmDialog(
+                title = stringResource(R.string.server_remove),
+                text = "确定要删除内置默认服务器吗？删除后需手动添加其他中转服务器才能连接。",
+                confirm = stringResource(R.string.server_remove),
+                destructive = true,
+                onDismiss = { confirmDelete = false },
+                onConfirm = {
+                    if (!app.serverInUse(original)) app.updateSettings { it.withoutRelay(original) }
+                    onDismiss()
+                },
+            )
+            return
+        }
+        val inUse = app.serverInUse(original)
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("内置默认服务器") },
+            text = {
+                Text(
+                    if (inUse) "该节点正在使用中。为保护服务器安全，地址与证书已隐藏且不可修改。"
+                    else "为保护服务器安全，内置默认服务器的地址与证书已隐藏且不可修改，你可以删除此节点。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                if (!inUse) {
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text(stringResource(R.string.server_remove), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            },
+        )
+        return
+    }
     var address by rememberSaveable { mutableStateOf(original.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(old?.name.orEmpty()) }
     var fp by rememberSaveable { mutableStateOf(old?.fingerprint.orEmpty()) }

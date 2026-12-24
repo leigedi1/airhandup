@@ -42,9 +42,16 @@ import app.airhand.android.host.HostState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 与 PC 端一致的账户弹窗：
+ * - 未登录：精简登录 / 注册 / 找回密码卡片，登录或注册成功后自动关闭弹窗并触发同步；
+ * - 已登录：快捷菜单（同步设备 / 前往账户设置 / 退出登录）。
+ */
 @Composable
-fun AccountDialog(onDismiss: () -> Unit) {
+fun AccountDialog(
+    onDismiss: () -> Unit,
+    onOpenAccountSettings: () -> Unit = {},
+) {
     val app = AirhandApp.instance
     val state by app.account.flow.collectAsState()
     val host by HostState.flow.collectAsState()
@@ -53,13 +60,12 @@ fun AccountDialog(onDismiss: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) } // 0=登录 1=注册 2=找回密码
     var account by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf(state.user?.email.orEmpty()) }
+    var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var oldPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf<Pair<Boolean, String>?>(null) } // ok to text
+    var msg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var cooldown by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(cooldown) {
@@ -82,16 +88,30 @@ fun AccountDialog(onDismiss: () -> Unit) {
         }
     }
 
+    val user = state.user
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (state.user != null) "我的账户" else "Airhand 账户") },
+        title = {
+            Text(
+                when {
+                    user != null -> user.username
+                    tab == 0 -> "登录 Airhand"
+                    tab == 1 -> "创建账户"
+                    else -> "找回密码"
+                },
+            )
+        },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (app.account.baseUrl.isEmpty()) {
-                    Text("未配置账户服务器地址（AIRHAND_ACCOUNT_URL）", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "未配置账户服务器地址（AIRHAND_ACCOUNT_URL）",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 msg?.let { (ok, text) ->
                     Text(
@@ -101,7 +121,6 @@ fun AccountDialog(onDismiss: () -> Unit) {
                     )
                 }
 
-                val user = state.user
                 if (user == null) {
                     TabRow(selectedTabIndex = tab) {
                         Tab(selected = tab == 0, onClick = { tab = 0; msg = null }, text = { Text("登录") })
@@ -111,7 +130,7 @@ fun AccountDialog(onDismiss: () -> Unit) {
 
                     when (tab) {
                         0 -> {
-                            OutlinedTextField(account, { account = it }, label = { Text("用户名或绑定邮箱") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(account, { account = it }, label = { Text("用户名或已绑定邮箱") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(password, { password = it }, label = { Text("密码") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                             Button(
                                 onClick = {
@@ -120,8 +139,8 @@ fun AccountDialog(onDismiss: () -> Unit) {
                                         runCatching { app.account.login(account, password) }
                                             .onSuccess {
                                                 password = ""
-                                                msg = true to "登录成功，正在同步设备…"
                                                 syncNow()
+                                                onDismiss()
                                             }
                                             .onFailure { msg = false to (it.message ?: "登录失败") }
                                         busy = false
@@ -146,8 +165,8 @@ fun AccountDialog(onDismiss: () -> Unit) {
                                         runCatching { app.account.register(username, password, email) }
                                             .onSuccess {
                                                 password = ""
-                                                msg = true to "注册成功并已自动登录"
                                                 syncNow()
+                                                onDismiss()
                                             }
                                             .onFailure { msg = false to (it.message ?: "注册失败") }
                                         busy = false
@@ -173,7 +192,7 @@ fun AccountDialog(onDismiss: () -> Unit) {
                                         }
                                     },
                                     enabled = !busy && cooldown == 0,
-                                ) { Text(if (cooldown > 0) "${cooldown}s" else "发验证码") }
+                                ) { Text(if (cooldown > 0) "${cooldown}s" else "发码") }
                             }
                             if (!state.smtpConfigured) {
                                 Text("提示：服务器尚未配置发信邮箱（SMTP）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -198,112 +217,66 @@ fun AccountDialog(onDismiss: () -> Unit) {
                         }
                     }
                 } else {
-                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(user.username, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    if (user.email.isNotBlank()) "邮箱：${user.email}" else "尚未绑定邮箱",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedButton(onClick = { syncNow() }, enabled = !state.syncing) {
-                                Text(if (state.syncing) "同步中…" else "同步设备")
-                            }
-                        }
-                    }
-
-                    Text("绑定 / 更换邮箱", style = MaterialTheme.typography.labelLarge)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(email, { email = it }, label = { Text("邮箱地址") }, singleLine = true, modifier = Modifier.weight(1f))
-                        if (state.smtpConfigured) {
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    busy = true; msg = null
-                                    scope.launch {
-                                        runCatching { app.account.sendEmailCode(email, "bind") }
-                                            .onSuccess { cooldown = it; msg = true to "验证码已发送" }
-                                            .onFailure { msg = false to (it.message ?: "发送失败") }
-                                        busy = false
-                                    }
-                                },
-                                enabled = !busy && cooldown == 0,
-                            ) { Text(if (cooldown > 0) "${cooldown}s" else "发码") }
-                        }
-                    }
-                    if (state.smtpConfigured) {
-                        OutlinedTextField(code, { code = it }, label = { Text("邮箱验证码") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
+                    Text(
+                        if (user.email.isNotBlank()) "绑定邮箱：${user.email}" else "尚未绑定邮箱",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = { syncNow() },
+                        enabled = !state.syncing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (state.syncing) "同步中…" else "同步设备") }
                     OutlinedButton(
                         onClick = {
-                            if (!AccountValidator.validEmail(email)) { msg = false to "邮箱格式不正确"; return@OutlinedButton }
-                            busy = true; msg = null
-                            scope.launch {
-                                runCatching { app.account.bindEmail(email, code) }
-                                    .onSuccess { code = ""; msg = true to "邮箱已更新" }
-                                    .onFailure { msg = false to (it.message ?: "保存失败") }
-                                busy = false
-                            }
+                            onDismiss()
+                            onOpenAccountSettings()
                         },
-                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("保存邮箱") }
-
-                    Text("修改密码", style = MaterialTheme.typography.labelLarge)
-                    OutlinedTextField(oldPassword, { oldPassword = it }, label = { Text("原密码") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(newPassword, { newPassword = it }, label = { Text("新密码") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    PasswordRuleBadges(newPassword)
-                    OutlinedButton(
-                        onClick = {
-                            if (!AccountValidator.validatePassword(newPassword).ok) { msg = false to "新密码需为 8~32 位且含大小写字母"; return@OutlinedButton }
-                            busy = true; msg = null
-                            scope.launch {
-                                runCatching { app.account.changePassword(oldPassword, newPassword) }
-                                    .onSuccess { oldPassword = ""; newPassword = ""; msg = true to "密码已修改" }
-                                    .onFailure { msg = false to (it.message ?: "修改失败") }
-                                busy = false
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("更新密码") }
-
+                    ) { Text("账户设置（邮箱 / 密码）") }
                     TextButton(
-                        onClick = { scope.launch { app.account.logout(); onDismiss() } },
-                        modifier = Modifier.align(Alignment.End),
+                        onClick = {
+                            scope.launch {
+                                app.account.logout()
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     ) { Text("退出登录", color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
     )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PasswordRuleBadges(pw: String) {
+fun PasswordRuleBadges(pw: String) {
     val c = AccountValidator.validatePassword(pw)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RuleBadge("8~32 位", c.lengthOk)
-        RuleBadge("含大写", c.hasUpper)
-        RuleBadge("含小写", c.hasLower)
-        RuleBadge("符号可选", false)
+        RuleChip("8~32 位", c.lengthOk)
+        RuleChip("含大写字母", c.hasUpper)
+        RuleChip("含小写字母", c.hasLower)
+        RuleChip("特殊符号可选", true, neutral = true)
     }
 }
 
 @Composable
-private fun RuleBadge(label: String, ok: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (ok) Color(0x2222C55E) else MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (ok) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun RuleChip(text: String, ok: Boolean, neutral: Boolean = false) {
+    val bg = when {
+        neutral -> MaterialTheme.colorScheme.surfaceContainerHigh
+        ok -> Color(0xFFDCFCE7)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val fg = when {
+        neutral -> MaterialTheme.colorScheme.onSurfaceVariant
+        ok -> Color(0xFF15803D)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
+        Text(text, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = fg)
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.airhand.android.AirhandApp
 import app.airhand.android.data.Relay
+import app.airhand.android.data.isBuiltinServer
 import app.airhand.android.data.selectRelay
 import app.airhand.android.data.selectedRelay
 import app.airhand.android.data.servers
@@ -65,6 +66,7 @@ fun QuickRelayDialog(
             ) {
                 for (relay in settings.servers) {
                     val active = relay.server == settings.selectedRelay.server
+                    val builtin = isBuiltinServer(relay.server)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -75,14 +77,27 @@ fun QuickRelayDialog(
                     ) {
                         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(if (relay.server == settings.server && relay.name.isBlank()) "主服务器" else relay.label, style = MaterialTheme.typography.bodyMedium)
-                                Text(relay.server, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    when {
+                                        builtin -> "内置默认服务器"
+                                        relay.server == settings.server && relay.name.isBlank() -> "主服务器"
+                                        else -> relay.label
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    if (builtin) "地址与证书已隐藏" else relay.server,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (active) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
-                            IconButton(onClick = { app.clipboard.write(Relay.formatShare(relay.server, relay.fingerprint)) }) {
-                                Icon(Icons.Outlined.ContentCopy, "复制配置")
+                            if (!builtin) {
+                                IconButton(onClick = { app.clipboard.write(Relay.formatShare(relay.server, relay.fingerprint)) }) {
+                                    Icon(Icons.Outlined.ContentCopy, "复制配置")
+                                }
                             }
-                            if (relay.server != settings.server && !app.serverInUse(relay.server)) {
+                            if ((builtin || relay.server != settings.server) && !app.serverInUse(relay.server)) {
                                 IconButton(onClick = { app.updateSettings { it.withoutRelay(relay.server) } }) {
                                     Icon(Icons.Outlined.DeleteOutline, "删除")
                                 }

@@ -1,5 +1,6 @@
 package app.airhand.android.data
 
+import app.airhand.android.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,8 +92,11 @@ data class Relay(
     }
 }
 
+fun isBuiltinServer(address: String): Boolean =
+    BuildConfig.DEFAULT_SERVER.isNotBlank() && address.equals(BuildConfig.DEFAULT_SERVER, ignoreCase = true)
+
 val Settings.primaryRelay get() = Relay(server, fingerprint, remembered = learnedFp)
-val Settings.servers get() = listOf(primaryRelay) + relays
+val Settings.servers get() = listOfNotNull(primaryRelay.takeIf { server.isNotBlank() }) + relays
 val Settings.selectedRelay get() = relays.firstOrNull { it.server == selectedServer } ?: primaryRelay
 fun Settings.relay(address: String) = if (address == server) primaryRelay else relays.firstOrNull { it.server == address }
 
@@ -123,10 +127,27 @@ fun Settings.withRelay(original: String?, address: String, fp: String, name: Str
     )
 }
 
-fun Settings.withoutRelay(address: String) = copy(
-    relays = relays.filterNot { it.server == address },
-    selectedServer = if (selectedServer == address) "" else selectedServer,
-)
+fun Settings.withoutRelay(address: String): Settings {
+    if (address == server) {
+        val next = relays.firstOrNull()
+        return if (next != null) {
+            copy(
+                server = next.server,
+                fingerprint = next.fingerprint,
+                trustedServer = if (next.remembered != null) next.server else "",
+                trustedFp = next.remembered.orEmpty(),
+                relays = relays.drop(1),
+                selectedServer = if (selectedServer == address || selectedServer == next.server) "" else selectedServer,
+            )
+        } else {
+            copy(server = "", fingerprint = "", trustedServer = "", trustedFp = "", selectedServer = "")
+        }
+    }
+    return copy(
+        relays = relays.filterNot { it.server == address },
+        selectedServer = if (selectedServer == address) "" else selectedServer,
+    )
+}
 
 fun Settings.withTrust(address: String, fp: String): Settings {
     val old = relay(address) ?: return this

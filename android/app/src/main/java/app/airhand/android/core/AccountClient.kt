@@ -74,6 +74,7 @@ data class AccountState(
     val smtpConfigured: Boolean = false,
     val syncing: Boolean = false,
     val lastSyncedAt: Long? = null,
+    val wallpapers: Map<String, String> = emptyMap(),
 )
 
 class AccountStore(context: Context) {
@@ -237,12 +238,15 @@ class AccountStore(context: Context) {
             }
             val res = request("POST", "/api/devices/sync", JSONObject().put("devices", arr))
             val cloud = res.optJSONArray("devices") ?: JSONArray()
+            val wpMap = mutableMapOf<String, String>()
             for (i in 0 until cloud.length()) {
                 val o = cloud.optJSONObject(i) ?: continue
                 val srv = o.optString("server").trim()
                 val code = o.optString("code").trim()
                 val name = o.optString("name").trim()
+                val wp = o.optString("wallpaper").trim()
                 if (srv.isEmpty() || code.isEmpty()) continue
+                if (wp.isNotEmpty()) wpMap["${srv.lowercase()}/$code"] = wp
                 // Remove older duplicate with same (server, name) and different code
                 if (name.isNotEmpty()) {
                     deviceStore.flow.value
@@ -262,7 +266,7 @@ class AccountStore(context: Context) {
                     )
                 }
             }
-            _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis())
+            _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap)
         } finally {
             if (_flow.value.syncing) _flow.value = _flow.value.copy(syncing = false)
         }
