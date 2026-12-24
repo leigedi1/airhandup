@@ -123,6 +123,7 @@ export default {
   "settings.title": "设置",
   "settings.back": "返回",
   "settings.general": "通用",
+  "settings.account": "账户",
   "settings.host": "本机",
   "settings.server": "服务器",
   "settings.updates": "更新",

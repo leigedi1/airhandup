@@ -117,6 +117,7 @@ const en: Record<MsgKey, Msg> = {
   "settings.title": "Settings",
   "settings.back": "Back",
   "settings.general": "General",
+  "settings.account": "Account",
   "settings.host": "This device",
   "settings.server": "Server",
   "settings.updates": "Updates",

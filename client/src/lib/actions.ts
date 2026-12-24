@@ -1,4 +1,5 @@
 // 跨组件的操作：连接、我的设备、重新打开关闭的会话、关闭窗口（先确认）、对本机的操作、全屏。
+import { accountStore, getLocalOsWallpaperDataUrl, syncWithAccount } from "./account";
 import { api, toProblem, type HostAction, type QualitySettings, type SavedDevice } from "./api";
 import { extensionResolution, followsScreen, type ExtensionChoice } from "./connection-form";
 import * as devices from "./devices";
@@ -261,6 +262,77 @@ export const setDeviceQuality = (id: devices.DeviceId, quality: QualitySettings 
   setDevices(devices.patchDevice(store.get().devices, id, { quality }));
 export const forgetDevice = (id: devices.DeviceId) => setDevices(devices.forgetDevice(store.get().devices, id));
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
+
+/** 与账户服务器同步设备列表并按 (server, name) 去重，避免卸载重装后出现重名设备 */
+export async function syncAccountDevices(): Promise<void> {
+  if (!accountStore.get().user) return;
+  const st = store.get();
+  const relay = selectedRelay(st);
+  const host = st.host;
+  const hostName = st.app?.hostname ?? "";
+  const wallpaper = await getLocalOsWallpaperDataUrl();
+  const localHost =
+    host?.runtime === "running" && host.code && relay.server
+      ? {
+          server: relay.server,
+          code: host.code,
+          name: hostName,
+          os: OS === "win" ? "Windows" : OS === "mac" ? "macOS" : "Linux",
+          wallpaper,
+        }
+      : null;
+  const cloud = await syncWithAccount(st.devices, localHost);
+  if (!cloud.length) return;
+  let merged = [...store.get().devices];
+  let changed = false;
+  for (const cd of cloud) {
+    const cdName = (cd.name || "").trim().toLowerCase();
+    // 删除同服务器上重名但控制码不同的旧记录
+    if (cdName) {
+      const before = merged.length;
+      merged = merged.filter(
+        (d) =>
+          !(
+            d.server === cd.server &&
+            d.code !== cd.code &&
+            (d.name || "").trim().toLowerCase() === cdName
+          ),
+      );
+      if (merged.length !== before) changed = true;
+    }
+    const idx = merged.findIndex((d) => d.server === cd.server && d.code === cd.code);
+    if (idx >= 0) {
+      const cur = merged[idx];
+      const nextName = cd.name || cur.name;
+      const nextAlias = cd.alias ?? cur.alias;
+      const nextOs = cd.os || cur.os;
+      if (nextName !== cur.name || nextAlias !== cur.alias || nextOs !== cur.os) {
+        merged[idx] = { ...cur, name: nextName, alias: nextAlias, os: nextOs };
+        changed = true;
+      }
+    } else {
+      merged.push({
+        server: cd.server,
+        code: cd.code,
+        alias: cd.alias,
+        name: cd.name,
+        os: cd.os,
+        resume: null,
+        lastUsed: cd.updatedAt * 1000,
+        quality: null,
+        mouse: null,
+        swapCtrlCommand: false,
+        autoPrivacy: false,
+        autoHostMute: false,
+        viewStyle: null,
+        virtualDisplay: null,
+        hostKey: null,
+      });
+      changed = true;
+    }
+  }
+  if (changed) setDevices(merged);
+}
 
 /** 临时 WebView 关闭后，尚未发给托盘的选择和正在转换的图片都会丢失。 */
 const appearanceSaves = new Set<Promise<void>>();

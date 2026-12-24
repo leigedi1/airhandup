@@ -7,8 +7,18 @@
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Airhand。
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  accountStore,
+  bindEmail,
+  changePassword,
+  logout,
+  sendEmailCode,
+  useAccount,
+  validatePassword,
+  validEmail,
+} from "../lib/account";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
-import { hostAction, trackAppearanceSave } from "../lib/actions";
+import { hostAction, syncAccountDevices, trackAppearanceSave } from "../lib/actions";
 import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
@@ -47,6 +57,7 @@ import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
+  { id: "account", label: "settings.account", icon: IconPointer },
   { id: "host", label: "settings.host", icon: IconMonitor },
   { id: "server", label: "settings.server", icon: IconServer },
   { id: "updates", label: "settings.updates", icon: IconDownload },
@@ -109,6 +120,7 @@ export function SettingsView() {
       <div className="settings-body" key={section}>
         <div className="settings-page">
           {section === "general" && <GeneralPage />}
+          {section === "account" && <AccountPage />}
           {section === "host" && host && <HostPage host={host} />}
           {section === "server" && <ServerPage />}
           {section === "updates" && update && <UpdatesPage u={update} />}
@@ -120,6 +132,213 @@ export function SettingsView() {
 }
 
 // ───────────────────────── 通用的小部件 ─────────────────────────
+
+function AccountPage() {
+  const user = useAccount((s) => s.user);
+  const smtp = useAccount((s) => s.smtpConfigured);
+  const syncing = useAccount((s) => s.syncing);
+  const lastSyncedAt = useAccount((s) => s.lastSyncedAt);
+
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [code, setCode] = useState("");
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    setEmail(user?.email ?? "");
+  }, [user?.email]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  if (!user) {
+    return (
+      <>
+        <h1 className="page-title">账户</h1>
+        <Group>
+          <Row
+            title="尚未登录"
+            desc="登录后可跨设备自动同步你的设备列表与桌面壁纸预览。"
+          >
+            <button type="button" className="primary-btn small" onClick={accountStore.openModal}>
+              登录 / 注册
+            </button>
+          </Row>
+        </Group>
+      </>
+    );
+  }
+
+  const pw = validatePassword(newPassword);
+
+  const handleSendCode = async () => {
+    setMsg(null);
+    if (!validEmail(email)) {
+      setMsg({ kind: "error", text: "请输入正确的邮箱地址" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const cd = await sendEmailCode(email, "bind");
+      setCooldown(cd);
+      setMsg({ kind: "ok", text: "验证码已发送到邮箱" });
+    } catch (err) {
+      setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBindEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    if (!validEmail(email)) {
+      setMsg({ kind: "error", text: "请输入正确的邮箱地址" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await bindEmail(email, code || undefined);
+      setCode("");
+      setMsg({ kind: "ok", text: "邮箱绑定已更新" });
+    } catch (err) {
+      setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    if (!pw.ok) {
+      setMsg({ kind: "error", text: "新密码需为 8~32 位，且同时包含大写和小写字母" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await changePassword(oldPassword, newPassword);
+      setOldPassword("");
+      setNewPassword("");
+      setMsg({ kind: "ok", text: "密码修改成功" });
+    } catch (err) {
+      setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1 className="page-title">账户</h1>
+
+      {msg && (
+        <div className={`uu-modal-msg ${msg.kind}`} style={{ marginBottom: 14 }}>
+          {msg.kind === "ok" ? <IconCheck size={14} /> : <IconWarn size={14} />}
+          <span>{msg.text}</span>
+        </div>
+      )}
+
+      <Group title="当前账号">
+        <Row
+          title={user.username}
+          desc={
+            <>
+              {user.email ? `绑定邮箱：${user.email}` : "尚未绑定邮箱"}
+              {lastSyncedAt ? ` · 上次同步：${new Date(lastSyncedAt).toLocaleTimeString()}` : ""}
+            </>
+          }
+        >
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="secondary-btn small"
+              disabled={syncing}
+              onClick={() => void syncAccountDevices().catch((e) => setMsg({ kind: "error", text: e instanceof Error ? e.message : String(e) }))}
+            >
+              <IconRefresh size={14} />
+              <span>{syncing ? "同步中…" : "同步设备"}</span>
+            </button>
+            <button
+              type="button"
+              className="danger-ghost small"
+              onClick={() => void logout()}
+            >
+              <IconLogOut size={14} />
+              <span>退出登录</span>
+            </button>
+          </div>
+        </Row>
+      </Group>
+
+      <Group title="绑定 / 更换邮箱">
+        <form className="uu-modal-form" style={{ padding: "12px 16px" }} onSubmit={(e) => void handleBindEmail(e)}>
+          <div className="uu-relay-input-row">
+            <input
+              type="email"
+              placeholder="输入邮箱地址"
+              value={email}
+              onChange={(e) => setEmail(e.currentTarget.value)}
+            />
+            {smtp && (
+              <button
+                type="button"
+                className="uu-relay-paste"
+                disabled={busy || cooldown > 0}
+                onClick={() => void handleSendCode()}
+              >
+                {cooldown > 0 ? `${cooldown}s` : "发验证码"}
+              </button>
+            )}
+          </div>
+          {smtp && (
+            <input
+              type="text"
+              placeholder="邮箱验证码"
+              value={code}
+              onChange={(e) => setCode(e.currentTarget.value)}
+            />
+          )}
+          <button type="submit" className="uu-modal-sec-btn" disabled={busy}>
+            保存邮箱
+          </button>
+        </form>
+      </Group>
+
+      <Group title="修改密码">
+        <form className="uu-modal-form" style={{ padding: "12px 16px" }} onSubmit={(e) => void handleChangePassword(e)}>
+          <input
+            type="password"
+            placeholder="原密码"
+            value={oldPassword}
+            onChange={(e) => setOldPassword(e.currentTarget.value)}
+          />
+          <input
+            type="password"
+            placeholder="新密码"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.currentTarget.value)}
+          />
+          <div className="uu-pw-hints">
+            <span className={pw.lengthOk ? "ok" : ""}>8~32 位</span>
+            <span className={pw.hasUpper ? "ok" : ""}>含大写字母</span>
+            <span className={pw.hasLower ? "ok" : ""}>含小写字母</span>
+            <span className="opt">特殊符号可选</span>
+          </div>
+          <button type="submit" className="uu-modal-sec-btn" disabled={busy}>
+            更新密码
+          </button>
+        </form>
+      </Group>
+    </>
+  );
+}
 
 function Group({ title, children, foot }: { title?: string; children: ReactNode; foot?: ReactNode }) {
   return (

@@ -3,7 +3,7 @@
 // Active session mode: Logo + device name + shield + browser-style display/session tabs + (+) + signal/timer + mic + Control Center + window controls.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { closeTab, fmtCode } from "../lib/actions";
+import { closeTab, fmtCode, syncAccountDevices } from "../lib/actions";
 import { useT } from "../lib/i18n";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
@@ -19,17 +19,20 @@ import {
   visibleRelay,
   type Session,
 } from "../lib/store";
-import { useAccount, accountStore } from "../lib/account";
+import { useAccount, accountStore, logout } from "../lib/account";
 import {
   IconAppWindow,
   IconClose,
   IconExtension,
   IconEye,
   IconGrid,
+  IconLogOut,
   IconMic,
   IconMicOff,
   IconMonitor,
   IconPlus,
+  IconRefresh,
+  IconSettings,
   IconShield,
   IconShieldCheck,
   IconSliders,
@@ -456,23 +459,104 @@ function ServerIndicator() {
 
 function AccountButton() {
   const user = useAccount((s) => s.user);
-  return (
-    <button
-      type="button"
-      className={`uu-account-btn ${user ? "logged" : ""}`}
-      title={user ? `已登录：${user.username}` : "登录 / 注册账户"}
-      onMouseDown={keepFocus}
-      onClick={accountStore.openModal}
-    >
-      {user ? (
-        <>
-          <span className="uu-account-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
-          <span className="uu-account-name ellipsis">{user.username}</span>
-        </>
-      ) : (
+  const syncing = useAccount((s) => s.syncing);
+  const lastSyncedAt = useAccount((s) => s.lastSyncedAt);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!user) {
+    return (
+      <button
+        type="button"
+        className="uu-account-btn"
+        title="登录 / 注册账户"
+        onMouseDown={keepFocus}
+        onClick={accountStore.openModal}
+      >
         <span>登录</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="uu-relay-anchor" ref={ref}>
+      <button
+        type="button"
+        className="uu-account-btn logged"
+        title={`已登录：${user.username}`}
+        aria-expanded={open}
+        onMouseDown={keepFocus}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="uu-account-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
+        <span className="uu-account-name ellipsis">{user.username}</span>
+      </button>
+      {open && (
+        <div className="uu-account-popover" role="menu">
+          <div className="uu-ap-head">
+            <div className="uu-profile-avatar sm">{user.username.slice(0, 1).toUpperCase()}</div>
+            <div className="uu-ap-meta">
+              <div className="uu-ap-name ellipsis">{user.username}</div>
+              <div className="uu-ap-email ellipsis">{user.email || "未绑定邮箱"}</div>
+            </div>
+          </div>
+          {lastSyncedAt && (
+            <div className="uu-ap-sync-time">
+              上次同步：{new Date(lastSyncedAt).toLocaleTimeString()}
+            </div>
+          )}
+          <div className="uu-dd-sep" />
+          <button
+            type="button"
+            className="uu-dd-item"
+            disabled={syncing}
+            onClick={() => void syncAccountDevices().catch(() => {})}
+          >
+            <IconRefresh size={14} />
+            <span>{syncing ? "正在同步…" : "同步设备"}</span>
+          </button>
+          <button
+            type="button"
+            className="uu-dd-item"
+            onClick={() => {
+              setOpen(false);
+              store.openSettings("account");
+            }}
+          >
+            <IconSettings size={14} />
+            <span>账户设置</span>
+          </button>
+          <div className="uu-dd-sep" />
+          <button
+            type="button"
+            className="uu-dd-item danger"
+            onClick={() => {
+              setOpen(false);
+              void logout();
+            }}
+          >
+            <IconLogOut size={14} />
+            <span>退出登录</span>
+          </button>
+        </div>
       )}
-    </button>
+    </div>
   );
 }
 

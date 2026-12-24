@@ -100,10 +100,32 @@ def init_db() -> None:
                 name TEXT NOT NULL DEFAULT '',
                 alias TEXT,
                 os TEXT NOT NULL DEFAULT '',
+                wallpaper TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (user_id, server, code),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            """
+        )
+        try:
+            DB.execute("ALTER TABLE devices ADD COLUMN wallpaper TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
+        # One-time deduplication: keep only the newest row per (user_id, server, LOWER(name)) when name != ''
+        DB.execute(
+            """
+            DELETE FROM devices
+            WHERE name != '' AND rowid NOT IN (
+                SELECT rowid FROM (
+                    SELECT rowid,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY user_id, server, LOWER(name)
+                               ORDER BY updated_at DESC, rowid DESC
+                           ) AS rn
+                    FROM devices
+                    WHERE name != ''
+                ) WHERE rn = 1
+            )
             """
         )
         DB.commit()
@@ -240,7 +262,7 @@ def list_devices(user_id: int) -> list[dict[str, Any]]:
     with _db_lock:
         rows = DB.execute(
             """
-            SELECT server, code, name, alias, os, updated_at
+            SELECT server, code, name, alias, os, wallpaper, updated_at
             FROM devices WHERE user_id = ?
             ORDER BY updated_at DESC
             """,
@@ -253,6 +275,7 @@ def list_devices(user_id: int) -> list[dict[str, Any]]:
             "name": r["name"],
             "alias": r["alias"],
             "os": r["os"],
+            "wallpaper": r["wallpaper"] or "",
             "updatedAt": r["updated_at"],
         }
         for r in rows
@@ -282,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return None
-        if length > 1024 * 1024:
+        if length > 4 * 1024 * 1024:
             return None
         raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
@@ -514,17 +537,33 @@ class Handler(BaseHTTPRequestHandler):
                     alias = item.get("alias")
                     alias_str = str(alias).strip()[:80] if isinstance(alias, str) and alias.strip() else None
                     os_name = str(item.get("os", "")).strip()[:80]
+                    is_self = bool(item.get("isSelf"))
+                    raw_wp = str(item.get("wallpaper", "")).strip()
+                    wallpaper = raw_wp if (raw_wp.startswith("data:image/") and len(raw_wp) <= 180_000) else ""
+                    if is_self and name:
+                        DB.execute(
+                            "DELETE FROM devices WHERE user_id = ? AND server = ? AND LOWER(name) = LOWER(?) AND code != ?",
+                            (user["id"], server, name, code),
+                        )
+                    elif name:
+                        dup = DB.execute(
+                            "SELECT 1 FROM devices WHERE user_id = ? AND server = ? AND LOWER(name) = LOWER(?) AND code != ? LIMIT 1",
+                            (user["id"], server, name, code),
+                        ).fetchone()
+                        if dup:
+                            continue
                     DB.execute(
                         """
-                        INSERT INTO devices(user_id, server, code, name, alias, os, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO devices(user_id, server, code, name, alias, os, wallpaper, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(user_id, server, code) DO UPDATE SET
                             name = CASE WHEN excluded.name != '' THEN excluded.name ELSE devices.name END,
                             alias = COALESCE(excluded.alias, devices.alias),
                             os = CASE WHEN excluded.os != '' THEN excluded.os ELSE devices.os END,
+                            wallpaper = CASE WHEN excluded.wallpaper != '' THEN excluded.wallpaper ELSE devices.wallpaper END,
                             updated_at = excluded.updated_at
                         """,
-                        (user["id"], server, code, name, alias_str, os_name, now),
+                        (user["id"], server, code, name, alias_str, os_name, wallpaper, now),
                     )
                 DB.commit()
             return self._json(200, {"devices": list_devices(user["id"])})

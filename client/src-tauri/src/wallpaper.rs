@@ -77,6 +77,110 @@ pub(crate) async fn wallpaper_save(
         .map_err(Problem::failed)
 }
 
+const MAX_ACCOUNT_BYTES: usize = 65536;
+const MAX_OS_WALLPAPER_BYTES: u64 = 25 * 1024 * 1024;
+
+#[tauri::command]
+pub(crate) async fn account_load(window: tauri::WebviewWindow) -> Result<String, Problem> {
+    if window.label() != crate::CONSOLE {
+        return Err(Problem::NoSession);
+    }
+    let path = crate::user_file(window.app_handle(), "account.json")?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+        let file = match fs::File::open(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(String::new()),
+            other => other?,
+        };
+        let mut buf = Vec::new();
+        file.take(MAX_ACCOUNT_BYTES as u64 + 1).read_to_end(&mut buf)?;
+        if buf.len() > MAX_ACCOUNT_BYTES {
+            return Ok(String::new());
+        }
+        Ok(String::from_utf8(buf).unwrap_or_default())
+    })
+    .await
+    .map_err(Problem::failed)?
+    .map_err(Problem::failed)
+}
+
+#[tauri::command]
+pub(crate) async fn account_save(
+    window: tauri::WebviewWindow,
+    data: String,
+) -> Result<(), Problem> {
+    if window.label() != crate::CONSOLE {
+        return Err(Problem::NoSession);
+    }
+    if data.len() > MAX_ACCOUNT_BYTES {
+        return Err(Problem::failed("account payload too large"));
+    }
+    let path = crate::user_file(window.app_handle(), "account.json")?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        if data.is_empty() {
+            return match fs::remove_file(&path) {
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                other => Ok(other?),
+            };
+        }
+        crate::config::write_atomic(&path, data.as_bytes())
+    })
+    .await
+    .map_err(Problem::failed)?
+    .map_err(Problem::failed)
+}
+
+#[cfg(windows)]
+fn read_os_wallpaper() -> Vec<u8> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let read_if_valid = |p: &Path| -> Option<Vec<u8>> {
+        let meta = fs::metadata(p).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_OS_WALLPAPER_BYTES {
+            return None;
+        }
+        fs::read(p).ok()
+    };
+
+    if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Control Panel\\Desktop") {
+        if let Ok(wp) = key.get_value::<String, _>("WallPaper") {
+            let trimmed = wp.trim();
+            if !trimmed.is_empty() {
+                if let Some(bytes) = read_if_valid(Path::new(trimmed)) {
+                    return bytes;
+                }
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let transcoded = PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Themes")
+            .join("TranscodedWallpaper");
+        if let Some(bytes) = read_if_valid(&transcoded) {
+            return bytes;
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+fn read_os_wallpaper() -> Vec<u8> {
+    Vec::new()
+}
+
+#[tauri::command]
+pub(crate) async fn os_wallpaper(window: tauri::WebviewWindow) -> Result<Response, Problem> {
+    if window.label() != crate::CONSOLE {
+        return Err(Problem::NoSession);
+    }
+    let bytes = tauri::async_runtime::spawn_blocking(read_os_wallpaper)
+        .await
+        .map_err(Problem::failed)?;
+    Ok(Response::new(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

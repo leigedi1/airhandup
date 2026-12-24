@@ -2,8 +2,8 @@
 // Left sidebar: collapsible "我的设备" (online lit with green dot + blue OS icon, offline dimmed) + pinned "设置"
 // Right card: selected device header (● 在线 + name + ⋮ menu), dark hero preview banner with "进入桌面 →",
 //             attached quick-action bar, and compact bottom strip for local host control code & autostart toggle.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { syncWithAccount, useAccount } from "../lib/account";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAccount } from "../lib/account";
 import {
   fmtCode,
   forgetDevice,
@@ -16,6 +16,7 @@ import {
   setAutoHostMute,
   setAutoPrivacy,
   setDeviceQuality,
+  syncAccountDevices,
 } from "../lib/actions";
 import { api, type Codec, type DevicePresence, type HostState, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
@@ -109,46 +110,10 @@ export function HomeView() {
   const [showConnectForm, setShowConnectForm] = useState(() => devices.length === 0);
 
   const user = useAccount((s) => s.user);
-  const hostName = useStore((s) => s.app?.hostname ?? "");
 
   // 自动与云端账户同步设备列表
-  const syncNow = useCallback(async () => {
-    if (!user) return;
-    try {
-      const localHost =
-        host?.runtime === "running" && host.code && relay.server
-          ? { server: relay.server, code: host.code, name: hostName, os: "" }
-          : null;
-      const cloud = await syncWithAccount(allDevices, localHost);
-      if (!cloud.length) return;
-      for (const cd of cloud) {
-        if (!allDevices.some((d) => d.server === cd.server && d.code === cd.code)) {
-          restoreDevice({
-            server: cd.server,
-            code: cd.code,
-            alias: cd.alias,
-            name: cd.name,
-            os: cd.os,
-            resume: null,
-            lastUsed: cd.updatedAt * 1000,
-            quality: null,
-            mouse: null,
-            swapCtrlCommand: false,
-            autoPrivacy: false,
-            autoHostMute: false,
-            viewStyle: null,
-            virtualDisplay: null,
-            hostKey: null,
-          });
-        }
-      }
-    } catch {
-      // ignore offline sync errors
-    }
-  }, [user, host?.runtime, host?.code, relay.server, hostName, allDevices]);
-
   useEffect(() => {
-    if (user && relay.server) void syncNow();
+    if (user && relay.server) void syncAccountDevices().catch(() => {});
   }, [user?.id, relay.server, host?.code]);
 
   // 响应标题栏 "+" 或 Ctrl+T：切到控制码连接表单
@@ -433,6 +398,7 @@ function DeviceDetail({
         : t("uu.statusUnknown");
 
   const canEnter = (online === true || online === undefined || !!session) && !disabled && videoReady;
+  const wallpaper = useAccount((s) => s.wallpapers[`${device.server}/${device.code}`] ?? "");
 
   return (
     <div className="uu-detail">
@@ -549,10 +515,31 @@ function DeviceDetail({
         </div>
       </header>
 
-      {/* 深空渐变预览横幅 + 底部无缝快捷动作栏 */}
+      {/* 桌面壁纸 / 深空渐变预览横幅（整张卡片可点击连接） + 底部无缝快捷动作栏 */}
       <div className="uu-hero-wrap">
-        <div className={`uu-hero-banner ${online === false && !session ? "dimmed" : ""}`}>
-          <div className="uu-hero-arc" aria-hidden="true" />
+        <div
+          className={`uu-hero-banner ${online === false && !session ? "dimmed" : ""} ${canEnter ? "clickable" : ""} ${wallpaper ? "has-wallpaper" : ""}`}
+          role="button"
+          tabIndex={canEnter ? 0 : -1}
+          aria-disabled={!canEnter}
+          onClick={() => {
+            if (canEnter) onOpen("desktop");
+          }}
+          onKeyDown={(e) => {
+            if (canEnter && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              onOpen("desktop");
+            }
+          }}
+        >
+          {wallpaper ? (
+            <>
+              <img className="uu-hero-wallpaper" src={wallpaper} alt="" draggable={false} />
+              <div className="uu-hero-scrim" aria-hidden="true" />
+            </>
+          ) : (
+            <div className="uu-hero-arc" aria-hidden="true" />
+          )}
           <div className="uu-hero-meta">
             <span>{fmtCode(device.code)}</span>
             {device.os && <span>· {device.os}</span>}
@@ -562,28 +549,26 @@ function DeviceDetail({
           <div className="uu-hero-center">
             {online === false && !session ? (
               <>
-                <button type="button" className="uu-enter-btn" disabled>
+                <span className="uu-enter-btn disabled">
                   {t("uu.deviceOffline")}
-                </button>
+                </span>
                 <button
                   type="button"
                   className="uu-try-link"
                   disabled={disabled || !videoReady}
-                  onClick={() => onOpen("desktop")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpen("desktop");
+                  }}
                 >
                   {t("uu.tryAnyway")}
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className="uu-enter-btn"
-                disabled={!canEnter}
-                onClick={() => onOpen("desktop")}
-              >
+              <span className={`uu-enter-btn ${canEnter ? "" : "disabled"}`}>
                 <span>{session?.state === "live" ? t("devices.open") : t("uu.enterDesktop")}</span>
                 <IconArrowRight size={18} strokeWidth={2} />
-              </button>
+              </span>
             )}
           </div>
         </div>

@@ -1,5 +1,6 @@
 // 账户系统客户端（登录 / 注册 / 绑定邮箱 / 找回密码 / 云端设备同步）
 // 账户服务器地址通过构建时环境变量 AIRHAND_ACCOUNT_URL（来自 git-ignored .env）注入，不硬编码进仓库。
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import type { SavedDevice } from "./api.ts";
 
@@ -17,6 +18,7 @@ export interface CloudDevice {
   name: string;
   alias: string | null;
   os: string;
+  wallpaper?: string;
   updatedAt: number;
 }
 
@@ -62,6 +64,7 @@ interface AccountState {
   syncing: boolean;
   lastSyncedAt: number | null;
   modalOpen: boolean;
+  wallpapers: Record<string, string>;
 }
 
 function loadToken(): string {
@@ -90,6 +93,10 @@ function persistAuth(token: string, user: AccountUser | null) {
   } catch {
     // ignore storage errors
   }
+  if (isTauri()) {
+    const data = token && user ? JSON.stringify({ token, user }) : "";
+    void invoke("account_save", { data }).catch(() => {});
+  }
 }
 
 let state: AccountState = {
@@ -100,6 +107,7 @@ let state: AccountState = {
   syncing: false,
   lastSyncedAt: null,
   modalOpen: false,
+  wallpapers: {},
 };
 
 const listeners = new Set<() => void>();
@@ -122,9 +130,17 @@ export function useAccount<T>(select: (s: AccountState) => T): T {
   return useSyncExternalStore(accountStore.subscribe, () => select(state));
 }
 
+class AccountError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!ACCOUNT_URL) {
-    throw new Error("未配置账户服务器地址（AIRHAND_ACCOUNT_URL）");
+    throw new AccountError("未配置账户服务器地址（AIRHAND_ACCOUNT_URL）", 0);
   }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -134,28 +150,89 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${ACCOUNT_URL}${path}`, { ...init, headers });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+    throw new AccountError(data.error || `请求失败 (${res.status})`, res.status);
   }
   return data;
 }
 
-export async function initAccount(): Promise<void> {
-  if (!ACCOUNT_URL) return;
+export async function initAccount(): Promise<AccountUser | null> {
+  if (isTauri()) {
+    try {
+      const raw = await invoke<string>("account_load");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { token?: string; user?: AccountUser };
+        if (parsed.token && parsed.user) {
+          emit({ token: parsed.token, user: parsed.user });
+        }
+      }
+    } catch {
+      // ignore load errors
+    }
+  }
+  if (!ACCOUNT_URL) return state.user;
   try {
     const h = await request<{ ok: boolean; smtp: boolean }>("/health");
     emit({ smtpConfigured: !!h.smtp });
   } catch {
     // ignore offline check
   }
-  if (!state.token) return;
+  if (!state.token) return null;
   emit({ loading: true });
   try {
     const data = await request<{ user: AccountUser; smtp: boolean }>("/api/auth/me");
     persistAuth(state.token, data.user);
     emit({ user: data.user, smtpConfigured: !!data.smtp, loading: false });
+    return data.user;
+  } catch (err) {
+    if (err instanceof AccountError && err.status === 401) {
+      persistAuth("", null);
+      emit({ token: "", user: null, loading: false, wallpapers: {} });
+      return null;
+    }
+    // Keep cached login state on transient network/offline errors
+    emit({ loading: false });
+    return state.user;
+  }
+}
+
+let cachedOsWallpaper: string | null = null;
+export async function getLocalOsWallpaperDataUrl(): Promise<string> {
+  if (cachedOsWallpaper !== null) return cachedOsWallpaper;
+  if (!isTauri()) {
+    cachedOsWallpaper = "";
+    return "";
+  }
+  try {
+    const buf = await invoke<ArrayBuffer>("os_wallpaper");
+    if (!buf || buf.byteLength === 0) {
+      cachedOsWallpaper = "";
+      return "";
+    }
+    const blob = new Blob([buf]);
+    const bmp = await createImageBitmap(blob);
+    const W = 640;
+    const H = 360;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bmp.close();
+      cachedOsWallpaper = "";
+      return "";
+    }
+    const scale = Math.max(W / bmp.width, H / bmp.height);
+    const sw = W / scale;
+    const sh = H / scale;
+    const sx = (bmp.width - sw) / 2;
+    const sy = (bmp.height - sh) / 2;
+    ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, W, H);
+    bmp.close();
+    cachedOsWallpaper = canvas.toDataURL("image/jpeg", 0.75);
+    return cachedOsWallpaper;
   } catch {
-    persistAuth("", null);
-    emit({ token: "", user: null, loading: false });
+    cachedOsWallpaper = "";
+    return "";
   }
 }
 
@@ -186,7 +263,7 @@ export async function logout(): Promise<void> {
     // ignore
   }
   persistAuth("", null);
-  emit({ token: "", user: null, lastSyncedAt: null });
+  emit({ token: "", user: null, lastSyncedAt: null, wallpapers: {} });
 }
 
 export async function sendEmailCode(email: string, purpose: "reset" | "bind"): Promise<number> {
@@ -223,17 +300,26 @@ export async function changePassword(oldPassword: string, newPassword: string): 
 
 export async function syncWithAccount(
   devices: SavedDevice[],
-  localHost?: { server: string; code: string; name: string; os: string } | null,
+  localHost?: { server: string; code: string; name: string; os: string; wallpaper?: string } | null,
 ): Promise<CloudDevice[]> {
   if (!state.token || !state.user || !ACCOUNT_URL) return [];
   emit({ syncing: true });
   try {
-    const payload = devices.map((d) => ({
+    const payload: Array<{
+      server: string;
+      code: string;
+      name: string;
+      alias: string | null;
+      os: string;
+      isSelf: boolean;
+      wallpaper?: string;
+    }> = devices.map((d) => ({
       server: d.server,
       code: d.code,
       name: d.name,
       alias: d.alias,
       os: d.os,
+      isSelf: false,
     }));
     if (localHost && localHost.server && localHost.code) {
       payload.push({
@@ -242,13 +328,19 @@ export async function syncWithAccount(
         name: localHost.name,
         alias: null,
         os: localHost.os,
+        isSelf: true,
+        wallpaper: localHost.wallpaper || undefined,
       });
     }
     const data = await request<{ devices: CloudDevice[] }>("/api/devices/sync", {
       method: "POST",
       body: JSON.stringify({ devices: payload }),
     });
-    emit({ lastSyncedAt: Date.now(), syncing: false });
+    const wallpapers: Record<string, string> = {};
+    for (const d of data.devices) {
+      if (d.wallpaper) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
+    }
+    emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers });
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

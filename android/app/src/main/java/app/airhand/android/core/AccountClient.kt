@@ -16,6 +16,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+private class AccountHttpException(val status: Int, message: String) : IllegalStateException(message)
+
 data class PasswordCheck(
     val ok: Boolean,
     val lengthOk: Boolean,
@@ -120,7 +122,7 @@ class AccountStore(context: Context) {
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
         if (status !in 200..299) {
-            throw IllegalStateException(json.optString("error").ifBlank { "请求失败 ($status)" })
+            throw AccountHttpException(status, json.optString("error").ifBlank { "请求失败 ($status)" })
         }
         return json
     }
@@ -137,9 +139,11 @@ class AccountStore(context: Context) {
             val u = AccountUser.parse(res.getJSONObject("user"))
             persist(_flow.value.token, u)
             _flow.value = _flow.value.copy(user = u, smtpConfigured = res.optBoolean("smtp"))
-        }.onFailure {
-            persist("", null)
-            _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
+        }.onFailure { err ->
+            if (err is AccountHttpException && err.status == 401) {
+                persist("", null)
+                _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
+            }
         }
     }
 
@@ -216,7 +220,8 @@ class AccountStore(context: Context) {
                         .put("code", d.code)
                         .put("name", d.hostName)
                         .put("alias", d.alias ?: JSONObject.NULL)
-                        .put("os", d.hostOs),
+                        .put("os", d.hostOs)
+                        .put("isSelf", false),
                 )
             }
             if (!localCode.isNullOrBlank() && primaryServer.isNotBlank()) {
@@ -226,7 +231,8 @@ class AccountStore(context: Context) {
                         .put("code", localCode)
                         .put("name", localName)
                         .put("alias", JSONObject.NULL)
-                        .put("os", "Android"),
+                        .put("os", "Android")
+                        .put("isSelf", true),
                 )
             }
             val res = request("POST", "/api/devices/sync", JSONObject().put("devices", arr))
@@ -235,14 +241,21 @@ class AccountStore(context: Context) {
                 val o = cloud.optJSONObject(i) ?: continue
                 val srv = o.optString("server").trim()
                 val code = o.optString("code").trim()
+                val name = o.optString("name").trim()
                 if (srv.isEmpty() || code.isEmpty()) continue
-                if (localList.none { it.server.equals(srv, true) && it.code == code }) {
+                // Remove older duplicate with same (server, name) and different code
+                if (name.isNotEmpty()) {
+                    deviceStore.flow.value
+                        .filter { it.server.equals(srv, true) && it.code != code && it.hostName.equals(name, true) }
+                        .forEach { deviceStore.delete(it.id) }
+                }
+                if (deviceStore.flow.value.none { it.server.equals(srv, true) && it.code == code }) {
                     deviceStore.restore(
                         SavedDevice(
                             code = code,
                             server = srv,
                             alias = o.optStringOrNull("alias"),
-                            hostName = o.optString("name"),
+                            hostName = name,
                             hostOs = o.optString("os"),
                             lastUsed = o.optLong("updatedAt") * 1000L,
                         ),
