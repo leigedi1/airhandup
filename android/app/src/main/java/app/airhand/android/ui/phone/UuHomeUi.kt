@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -239,11 +241,18 @@ internal fun UuDeviceDetailScreen(
     val title = device.title().ifBlank { Code.format(device.code) }
     val isLit = online == true
     val isComputer = os != OsKind.ANDROID && os != OsKind.IOS
+    val cfg = LocalConfiguration.current
+    val isTablet = cfg.screenWidthDp >= 600
     var menuOpen by remember { mutableStateOf(false) }
 
+    Box(
+        Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
         Modifier
-            .fillMaxSize()
+            .widthIn(max = if (isTablet) 780.dp else 1000.dp)
+            .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp),
     ) {
@@ -339,7 +348,10 @@ internal fun UuDeviceDetailScreen(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9.5f)
+                        .then(
+                            if (isTablet) Modifier.height(300.dp)
+                            else Modifier.aspectRatio(16f / 9.5f),
+                        )
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0xFF020617), Color(0xFF0F172A), Color(0xFF1E3A8A)),
@@ -443,6 +455,7 @@ internal fun UuDeviceDetailScreen(
                 )
             }
         }
+    }
     }
 }
 

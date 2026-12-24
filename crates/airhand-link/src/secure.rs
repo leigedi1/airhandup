@@ -752,8 +752,8 @@ pub trait Gate: Send + Sync + 'static {
     }
     /// 这个控制端配对过
     fn is_known(&self, key: &PublicKey) -> bool;
-    /// 是否允许该控制端建立会话（例如开启单设备独占控制且已有其他控制端时返回 false）。
-    fn can_admit(&self, _key: &PublicKey) -> bool {
+    /// 尝试登记并放行该控制端会话；开启单设备独占控制且已有其他活跃控制端时返回 false。
+    fn try_admit(&self, _session_id: u64, _key: &PublicKey) -> bool {
         true
     }
     /// 本机只允许观看。普通桌面按观看权限接入，其他能操作本机的会话不能接入。

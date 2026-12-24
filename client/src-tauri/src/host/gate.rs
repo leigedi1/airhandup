@@ -178,16 +178,13 @@ impl Gate for DesktopGate {
         true
     }
 
-    fn can_admit(&self, key: &PublicKey) -> bool {
-        if !super::single_controller() {
-            return true;
+    fn try_admit(&self, session_id: u64, key: &PublicKey) -> bool {
+        let mut keys = self.active_keys.lock().unwrap_or_else(|e| e.into_inner());
+        if super::single_controller() && keys.values().any(|k| k != key) {
+            return false;
         }
-        !self
-            .active_keys
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|k| k != key)
+        keys.insert(session_id, *key);
+        true
     }
 
     /// 远程终端：本机用户没关掉就提供（见 `host::terminal`）

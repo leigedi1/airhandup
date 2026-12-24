@@ -146,6 +146,7 @@ pub(crate) struct Shared {
     /// 带着走哪条通道（见 `airhand_link::host::queue`）
     pub broadcast: broadcast::Sender<Encoded>,
     controllers: Mutex<Vec<ControllerView>>,
+    active_keys: Mutex<HashMap<u64, String>>,
     view_only: watch::Sender<bool>,
     single_controller: std::sync::atomic::AtomicBool,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
@@ -250,12 +251,18 @@ impl Gate for Shared {
         true
     }
 
-    fn can_admit(&self, key: &PublicKey) -> bool {
-        if !self.single_controller.load(std::sync::atomic::Ordering::Relaxed) {
-            return true;
-        }
+    fn try_admit(&self, session_id: u64, key: &PublicKey) -> bool {
         let me = hex(key);
-        !self.controllers.lock().unwrap().iter().any(|c| c.key != me)
+        let mut keys = self.active_keys.lock().unwrap();
+        if self
+            .single_controller
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && keys.values().any(|k| k != &me)
+        {
+            return false;
+        }
+        keys.insert(session_id, me);
+        true
     }
 }
 
@@ -293,6 +300,7 @@ impl Host {
             events,
             broadcast,
             controllers: Mutex::default(),
+            active_keys: Mutex::default(),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
             single_controller: std::sync::atomic::AtomicBool::new(cfg.single_controller),
             pairing,
@@ -440,6 +448,7 @@ impl HostEvents for Shared {
     }
 
     fn ended(&self, session_id: u64) {
+        self.active_keys.lock().unwrap().remove(&session_id);
         self.controllers
             .lock()
             .unwrap()
@@ -448,6 +457,7 @@ impl HostEvents for Shared {
     }
 
     fn offline(&self) {
+        self.active_keys.lock().unwrap().clear();
         self.controllers.lock().unwrap().clear();
         self.report_controllers();
     }

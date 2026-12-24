@@ -415,7 +415,9 @@ where
     if admitted.admission == Admission::Known {
         info!(session_id, "a known controller connected");
     }
-    if !matches!(admitted.mode, SessionMode::DeviceAction(_)) && !gate.can_admit(&admitted.key) {
+    if !matches!(admitted.mode, SessionMode::DeviceAction(_))
+        && !gate.try_admit(session_id, &admitted.key)
+    {
         info!(session_id, "single-controller mode active, rejecting additional controller");
         io.out.send(&HostMsg::Bye(ByeReason::Kicked))?;
         return io.close(session_id, Ok(())).await;
