@@ -89,7 +89,7 @@ export function SignalTimer({ s }: { s: RemoteSession }) {
   useSession(s);
   const elapsed = useSessionElapsed(s);
   const showHud = useStore((st) => st.showHud);
-  const appVer = useStore((st) => st.app?.version ?? "0.5.10");
+  const appVer = useStore((st) => st.app?.version ?? "0.5.11");
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
