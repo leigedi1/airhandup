@@ -199,6 +199,8 @@ pub struct Settings {
     pub lock_on_end: bool,
     /// 单设备独占控制（`single_controller`，默认 true）：同时仅允许一台设备连接控制本机
     pub single_controller: bool,
+    /// 当前登录的账户 ID（用于同账户接管校验）
+    pub account_id: Option<String>,
     /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_remote_terminal`]，马上生效）
     pub remote_terminal: bool,
@@ -254,6 +256,7 @@ impl Default for Settings {
             virtual_display_gpu: None,
             lock_on_end: false,
             single_controller: true,
+            account_id: None,
             remote_terminal: true,
             host_view_only: false,
             terminal_shell: None,
@@ -405,6 +408,11 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("single_controller").and_then(|v| v.as_bool()) {
         s.single_controller = v;
+    }
+    if let Some(v) = doc.get("account_id").and_then(|v| v.as_str())
+        && !v.trim().is_empty()
+    {
+        s.account_id = Some(v.trim().to_string());
     }
     if let Some(v) = doc.get("remote_terminal").and_then(|v| v.as_bool()) {
         s.remote_terminal = v;
@@ -967,6 +975,11 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(on) = old.get("single_controller").and_then(Item::as_bool) {
         put_single_controller(&mut doc, on);
     }
+    if let Some(id) = old.get("account_id").and_then(Item::as_str)
+        && !id.trim().is_empty()
+    {
+        put_account_id(&mut doc, Some(id.trim()));
+    }
     if let Some(on) = old.get("remote_terminal").and_then(Item::as_bool) {
         put_remote_terminal(&mut doc, on);
     }
@@ -1450,6 +1463,24 @@ pub fn save_single_controller(on: bool) -> Result<()> {
         put_single_controller(doc, on);
         Ok(())
     })
+}
+
+pub fn save_account_id(id: Option<&str>) -> Result<()> {
+    edit(|doc| {
+        put_account_id(doc, id);
+        Ok(())
+    })
+}
+
+fn put_account_id(doc: &mut DocumentMut, id: Option<&str>) {
+    match id.filter(|s| !s.trim().is_empty()) {
+        Some(v) => put_setting(doc, "account_id", toml_edit::value(v.trim()), || {
+            "# 当前登录的账户 ID，用于单设备独占模式下的同账户接管校验。\n".to_string()
+        }),
+        None => {
+            doc.remove("account_id");
+        }
+    }
 }
 
 fn put_single_controller(doc: &mut DocumentMut, on: bool) {

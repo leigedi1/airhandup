@@ -764,7 +764,7 @@
     <string name="problem_invalid_code">The control code has 6 digits</string>
     <string name="problem_code_not_found">Control code not found, or the device is offline</string>
     <string name="problem_rate_limited">Too many attempts, please try again later</string>
-    <string name="problem_host_busy">The other device has too many connections</string>
+    <string name="problem_host_busy">The remote device is currently controlled by another device</string>
     <string name="problem_server_timeout">The server didn\'t answer in time</string>
     <string name="problem_host_offline">The device is offline</string>
     <string name="problem_host_key_changed">The other device\'s identity differs from the last connection: it may have reinstalled Airhand, or someone may be impersonating it. Once you\'ve confirmed it was reinstalled, enter its current pairing code to pair again</string>

@@ -823,7 +823,7 @@ const en: Record<MsgKey, Msg> = {
   "problem.invalidCode": "The control code must be 6 digits",
   "problem.codeNotFound": "Control code not found, or the remote computer is offline",
   "problem.rateLimited": "Too many attempts, please try again later",
-  "problem.hostBusy": "The remote computer has reached its session limit",
+  "problem.hostBusy": "The remote device is currently controlled by another device",
   "problem.serverTimeout": "The server didn't respond in time",
   "problem.hostOffline": "The remote computer is offline",
   "problem.hostKeyChanged":

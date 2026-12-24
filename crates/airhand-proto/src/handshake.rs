@@ -235,6 +235,9 @@ pub struct ControllerIntro {
     /// 独立扩展屏相对本机桌面的位置。单独追加，旧被控端仍能读原来的 [4, 宽, 高]。
     #[n(9)]
     pub extension_position: Option<ExtensionPosition>,
+    /// 同账户抢占接管：若被控端开启了单设备独占控制且账户 ID 匹配，则踢掉旧控制端并接管。
+    #[n(10)]
+    pub takeover_account: Option<String>,
 }
 
 #[derive(

@@ -404,6 +404,7 @@ where
 {
     let session_id = inc.session_id;
     let mut kick = inc.kick.clone();
+    let mut takeover_rx = inc.takeover.subscribe();
     let (mut io, mut admitted) = match HostStreams::open(&inc, video_queue, audio_queue, gate).await
     {
         Ok(r) => r,
@@ -415,12 +416,23 @@ where
     if admitted.admission == Admission::Known {
         info!(session_id, "a known controller connected");
     }
-    if !matches!(admitted.mode, SessionMode::DeviceAction(_))
-        && !gate.try_admit(session_id, &admitted.key)
-    {
-        info!(session_id, "single-controller mode active, rejecting additional controller");
-        io.out.send(&HostMsg::Bye(ByeReason::Kicked))?;
-        return io.close(session_id, Ok(())).await;
+    if !matches!(admitted.mode, SessionMode::DeviceAction(_)) {
+        match gate.try_admit(
+            session_id,
+            &admitted.key,
+            admitted.takeover_account.as_deref(),
+        ) {
+            Err(()) => {
+                info!(session_id, "single-controller mode active, rejecting additional controller");
+                io.out.send(&HostMsg::Bye(ByeReason::HostBusy))?;
+                return io.close(session_id, Ok(())).await;
+            }
+            Ok(true) => {
+                info!(session_id, "same-account takeover accepted, kicking previous controller(s)");
+                let _ = inc.takeover.send(session_id);
+            }
+            Ok(false) => {}
+        }
     }
     let policy = gate.view_only();
     if let SessionMode::DeviceAction(action) = admitted.mode {
@@ -469,20 +481,37 @@ where
         .then(|| platform.terminals())
         .flatten()
         .map(|host| host.session(admitted.key, session_id, out.clone()));
-    let result = drive(
-        session_id,
-        &admitted,
-        &mut platform,
-        &out,
-        &mut io.incoming,
-        policy,
-        io.files.as_ref(),
-        &mut kick,
-        &mut io.writer,
-        &mut terms,
-        &|| started.notify_one(),
-    )
-    .await;
+    let wait_takeover = async {
+        loop {
+            match takeover_rx.recv().await {
+                Ok(winner) if winner != session_id => return winner,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return std::future::pending().await,
+            }
+        }
+    };
+    let on_started = || started.notify_one();
+    let result = tokio::select! {
+        biased;
+        winner = wait_takeover => {
+            info!(session_id, winner, "session kicked by same-account takeover");
+            let _ = out.send(&HostMsg::Bye(ByeReason::Kicked));
+            Ok(())
+        }
+        r = drive(
+            session_id,
+            &admitted,
+            &mut platform,
+            &out,
+            &mut io.incoming,
+            policy,
+            io.files.as_ref(),
+            &mut kick,
+            &mut io.writer,
+            &mut terms,
+            &on_started,
+        ) => r,
+    };
     // 先停掉还拿着发送端的东西，写任务才能把排着的（例如 Bye）发完
     drop(terms);
     platform.stop().await;

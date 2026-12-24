@@ -211,6 +211,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var code by rememberSaveable(address) { mutableStateOf("") }
     var error by remember(client) { mutableStateOf<Problem?>(null) }
     var errorCode by remember(client) { mutableStateOf<String?>(null) }
+    var takeoverPrompt by remember(client) { mutableStateOf<Triple<String, RemoteSession.Mode, ExtensionResolution?>?>(null) }
     var serverDetails by remember { mutableStateOf(false) }
     var accountDialog by remember { mutableStateOf(false) }
     var showCodeForm by rememberSaveable { mutableStateOf(devices.isEmpty()) }
@@ -273,6 +274,11 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             error = phase.reason
             errorCode = s.code
             if (phase.reason.needsPairing) askUser = PairingPrompt(s.code, phase.reason, s.mode, s.extension)
+            if (phase.reason.kind == "hostBusy" && app.account.flow.value.user != null &&
+                s.code.filter { it.isDigit() } in app.account.flow.value.cloudCodes
+            ) {
+                takeoverPrompt = Triple(s.code, s.mode, s.extension)
+            }
             app.endSession(s)
         }
         // 连上了：这台已经在“我的设备”里，输入框清空
@@ -793,6 +799,24 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     app.startTerminal(c, pairing = it.filter(Char::isDigit))
                 } else {
                     app.startSession(c, mode, pairing = it.filter(Char::isDigit), extension = extension)
+                }
+            },
+        )
+    }
+    takeoverPrompt?.let { (c, mode, extension) ->
+        ConfirmDialog(
+            title = "对方设备已经被控制，是否接管？",
+            text = "点击“是，接管”将断开另一台设备的连接并由本机接管。",
+            confirm = "是，接管",
+            destructive = false,
+            onDismiss = { takeoverPrompt = null },
+            onConfirm = {
+                takeoverPrompt = null
+                val uid = app.account.flow.value.user?.id?.toString()
+                if (!uid.isNullOrEmpty() && app.controller === client) {
+                    error = null
+                    errorCode = null
+                    app.startSession(c, mode, extension = extension, takeoverAccount = uid)
                 }
             },
         )

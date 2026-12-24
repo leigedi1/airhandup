@@ -209,6 +209,7 @@ impl From<ByeReason> for Problem {
         match r {
             ByeReason::Kicked => Problem::Kicked,
             ByeReason::CodeChanged => Problem::CodeChanged,
+            ByeReason::HostBusy => Problem::HostBusy,
             // 对方版本新增的原因：会话照样结束
             ByeReason::Unknown(_) => Problem::HostEnded,
         }

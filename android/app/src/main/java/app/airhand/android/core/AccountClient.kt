@@ -75,7 +75,13 @@ data class AccountState(
     val syncing: Boolean = false,
     val lastSyncedAt: Long? = null,
     val wallpapers: Map<String, String> = emptyMap(),
+    val cloudCodes: Set<String> = emptySet(),
 )
+
+fun AccountState.canTakeover(code: String): Boolean {
+    val digits = code.filter { it.isDigit() }
+    return user != null && digits.isNotEmpty() && digits in cloudCodes
+}
 
 class AccountStore(context: Context) {
     private val file = File(context.filesDir, "account.json")
@@ -102,6 +108,7 @@ class AccountStore(context: Context) {
             .put("token", token)
             .put("user", user?.toJson() ?: JSONObject.NULL)
         JsonFile.write(file, o.toString())
+        app.airhand.android.host.HostService.setAccountId(user?.id?.toString())
     }
 
     private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
@@ -239,6 +246,7 @@ class AccountStore(context: Context) {
             val res = request("POST", "/api/devices/sync", JSONObject().put("devices", arr))
             val cloud = res.optJSONArray("devices") ?: JSONArray()
             val wpMap = mutableMapOf<String, String>()
+            val codeSet = mutableSetOf<String>()
             for (i in 0 until cloud.length()) {
                 val o = cloud.optJSONObject(i) ?: continue
                 val srv = o.optString("server").trim()
@@ -246,6 +254,7 @@ class AccountStore(context: Context) {
                 val name = o.optString("name").trim()
                 val wp = o.optString("wallpaper").trim()
                 if (srv.isEmpty() || code.isEmpty()) continue
+                codeSet.add(code.filter { it.isDigit() })
                 if (wp.isNotEmpty()) wpMap["${srv.lowercase()}/$code"] = wp
                 // Remove older duplicate with same (server, name) and different code
                 if (name.isNotEmpty()) {
@@ -266,7 +275,7 @@ class AccountStore(context: Context) {
                     )
                 }
             }
-            _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap)
+            _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap, cloudCodes = codeSet)
         } finally {
             if (_flow.value.syncing) _flow.value = _flow.value.copy(syncing = false)
         }

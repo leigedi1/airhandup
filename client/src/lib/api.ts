@@ -288,6 +288,7 @@ export type HostAction =
   | { cmd: "forgetPaired" }
   | { cmd: "setLockOnEnd"; on: boolean }
   | { cmd: "setSingleController"; on: boolean }
+  | { cmd: "setAccountId"; id: string | null }
   | { cmd: "setRemoteTerminal"; on: boolean }
   | { cmd: "setViewOnly"; on: boolean }
   | { cmd: "setWaylandMode"; mode: NonNullable<HostState["waylandMode"]> }
@@ -505,6 +506,7 @@ export interface ConnectOptions {
   /** 独立扩展屏：目标屏幕像素数，不是视频画质上限。 */
   extension?: ExtensionResolution;
   extensionPosition?: ExtensionPosition;
+  takeoverAccount?: string;
 }
 
 export interface AvailableTerminal {

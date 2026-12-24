@@ -614,6 +614,8 @@ export class RemoteSession implements GamepadTarget {
     this.placeCanvases(view.map((v) => v.display));
     this.sentView = null;
     const clipboard = !this.viewOnly && this.clipboardSync;
+    const takeoverAccount = this.takeoverAccount;
+    this.takeoverAccount = undefined;
     try {
       info = await this.link.connect(
         this.code,
@@ -632,6 +634,7 @@ export class RemoteSession implements GamepadTarget {
           }),
           ...(this.viewOnly && { viewOnly: true }),
           ...(this.application && { application: true }),
+          ...(takeoverAccount && { takeoverAccount }),
         },
         this.view,
         onEvent,
@@ -794,6 +797,13 @@ export class RemoteSession implements GamepadTarget {
   pairWith(pairing: string) {
     this.pairing = pairing.replace(/\D/g, "");
     this.reconnect();
+  }
+
+  private takeoverAccount: string | undefined;
+
+  takeover(accountId: string, reconnectNow = true) {
+    this.takeoverAccount = accountId;
+    if (reconnectNow) this.reconnect();
   }
 
   /** 手动重连（关闭状态下） */

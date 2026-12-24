@@ -838,7 +838,7 @@ export default {
   "problem.invalidCode": "控制码应为 6 位数字",
   "problem.codeNotFound": "控制码不存在或对方不在线",
   "problem.rateLimited": "尝试过于频繁，请稍后再试",
-  "problem.hostBusy": "对方当前会话数已满",
+  "problem.hostBusy": "对方设备正在被其他设备控制",
   "problem.serverTimeout": "服务器响应超时",
   "problem.hostOffline": "对方已离线",
   // 端到端加密（见 Rust 的 airhand_proto::handshake）

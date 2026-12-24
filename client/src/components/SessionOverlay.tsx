@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { accountStore, canTakeoverCode } from "../lib/account";
 import { closeTab } from "../lib/actions";
 import { codeDigits, requestsPairing, validPairing } from "../lib/connection-form";
 import { useT } from "../lib/i18n";
@@ -12,6 +13,8 @@ export function SessionOverlay({ s }: { s: Session }) {
   const id = useId();
   const [pairing, setPairing] = useState("");
   const needsPairing = requestsPairing(s.closedReason?.kind);
+  const isBusy = s.closedReason?.kind === "hostBusy";
+  const allowTakeover = isBusy && canTakeoverCode(s.code) && "takeover" in s;
   const waiting = s.state === "waiting";
   const reason = s.closedReason && problemText(s.closedReason);
   const close = <button type="button" className="ghost-btn" onClick={() => closeTab(s.id)}>{t("session.close")}</button>;
@@ -20,15 +23,21 @@ export function SessionOverlay({ s }: { s: Session }) {
       {s.state === "closed" ? (
         <form className="overlay-card" method="post" onSubmit={(e) => {
           e.preventDefault();
-          if (!needsPairing) s.reconnect();
+          if (allowTakeover) {
+            const uid = accountStore.get().user?.id;
+            if (uid != null && "takeover" in s) (s as { takeover: (id: string) => void }).takeover(String(uid));
+          } else if (!needsPairing) s.reconnect();
           else if (validPairing(pairing)) s.pairWith(pairing);
         }}>
           {needsPairing ? <IconKey size={26} /> : <IconWarn size={26} />}
           <h2 className="overlay-title">
             {needsPairing ? <label htmlFor={id}>{t("connect.pairing")}</label>
+              : allowTakeover ? "对方设备已经被控制，是否接管？"
               : t(s.retries > 0 ? "session.reconnectFailed" : "session.lost")}
           </h2>
-          <p className="muted" id={`${id}-detail`} role="status">{reason || t("session.ended")}</p>
+          <p className="muted" id={`${id}-detail`} role="status">
+            {allowTakeover ? "点击“是，接管控制”将断开另一台设备的连接并由本机接管。" : (reason || t("session.ended"))}
+          </p>
           {needsPairing && (
             <input id={id} name="pairing" className="pairing-input" value={pairing} autoFocus required
               aria-describedby={`${id}-detail`} inputMode="numeric" autoComplete="off" enterKeyHint="go"
@@ -36,7 +45,8 @@ export function SessionOverlay({ s }: { s: Session }) {
           )}
           <div className="overlay-actions">
             <button type="submit" className="primary-btn" disabled={needsPairing && !validPairing(pairing)}>
-              <IconRefresh size={16} />{t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
+              <IconRefresh size={16} />
+              {allowTakeover ? "是，接管控制" : t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
             </button>
             {close}
           </div>

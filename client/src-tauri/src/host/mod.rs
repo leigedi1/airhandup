@@ -153,6 +153,24 @@ pub(crate) fn set_single_controller(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.single_controller = Some(cur));
 }
 
+static HOST_ACCOUNT_ID: std::sync::LazyLock<Mutex<Option<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(config::settings().account_id.clone()));
+
+pub(crate) fn host_account_id() -> Option<String> {
+    HOST_ACCOUNT_ID
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub(crate) fn set_account_id(id: Option<String>) {
+    let clean = id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Err(e) = config::save_account_id(clean.as_deref()) {
+        warn!("can't save host account_id: {e:#}");
+    }
+    *HOST_ACCOUNT_ID.lock().unwrap_or_else(|e| e.into_inner()) = clean;
+}
+
 /// 同时控制桌面的会话共用键鼠。只在创建新的一套时读取，不在改设置时插拔设备。
 #[cfg(windows)]
 static USB_KEYBOARD_MOUSE: std::sync::LazyLock<Mutex<bool>> =

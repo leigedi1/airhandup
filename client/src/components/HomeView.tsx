@@ -3,7 +3,7 @@
 // Right card: selected device header (● 在线 + name + ⋮ menu), dark hero preview banner with "进入桌面 →",
 //             attached quick-action bar, and compact bottom strip for local host control code & autostart toggle.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useAccount } from "../lib/account";
+import { canTakeoverCode, useAccount } from "../lib/account";
 import {
   fmtCode,
   forgetDevice,
@@ -110,6 +110,9 @@ export function HomeView() {
   const [showConnectForm, setShowConnectForm] = useState(() => devices.length === 0);
 
   const user = useAccount((s) => s.user);
+  const draftError = useStore((s) => s.draft.error);
+  const draftCode = useStore((s) => s.draft.code);
+  const draftMode = useStore((s) => s.draft.mode);
 
   // 自动与云端账户同步设备列表
   useEffect(() => {
@@ -338,6 +341,56 @@ export function HomeView() {
         {/* 底部本机被控与开机自启快捷条 */}
         {showHost && <HostStrip host={host} />}
       </section>
+
+      {draftError?.kind === "hostBusy" && draftCode && (() => {
+        const allowTakeover = canTakeoverCode(draftCode) && !!user;
+        return (
+          <div className="stage-overlay" role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: 1000 }}>
+            <div className="overlay-card">
+              <IconWarn size={26} />
+              <h2 className="overlay-title">
+                {allowTakeover ? "对方设备已经被控制，是否接管？" : "无法连接"}
+              </h2>
+              <p className="muted">
+                {allowTakeover
+                  ? "点击“是，接管控制”将断开另一台设备的连接并由本机接管。"
+                  : "对方设备正在被其他设备控制"}
+              </p>
+              <div className="overlay-actions">
+                {allowTakeover ? (
+                  <>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => {
+                        const target = devices.find((d) => d.code === draftCode);
+                        const mode = draftMode === "terminal" ? "desktop" : draftMode;
+                        store.patchDraft({ error: null });
+                        if (codec) {
+                          void openSession(
+                            draftCode,
+                            target?.quality ?? presetSettings(preset, codec),
+                            { mode, takeoverAccount: String(user.id) },
+                          );
+                        }
+                      }}
+                    >
+                      是，接管控制
+                    </button>
+                    <button type="button" className="ghost-btn" onClick={() => store.patchDraft({ error: null })}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="primary-btn" onClick={() => store.patchDraft({ error: null })}>
+                    确定
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

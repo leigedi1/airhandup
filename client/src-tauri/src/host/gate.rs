@@ -178,13 +178,31 @@ impl Gate for DesktopGate {
         true
     }
 
-    fn try_admit(&self, session_id: u64, key: &PublicKey) -> bool {
+    fn try_admit(
+        &self,
+        session_id: u64,
+        key: &PublicKey,
+        takeover_account: Option<&str>,
+    ) -> Result<bool, ()> {
         let mut keys = self.active_keys.lock().unwrap_or_else(|e| e.into_inner());
-        if super::single_controller() && keys.values().any(|k| k != key) {
-            return false;
+        if !super::single_controller() {
+            keys.insert(session_id, *key);
+            return Ok(false);
         }
-        keys.insert(session_id, *key);
-        true
+        let has_other = keys.values().any(|k| k != key);
+        if !has_other {
+            keys.insert(session_id, *key);
+            return Ok(false);
+        }
+        let host_acc = super::host_account_id();
+        if takeover_account.is_some()
+            && host_acc.as_deref().is_some_and(|h| !h.is_empty() && Some(h) == takeover_account)
+        {
+            keys.retain(|_, k| k == key);
+            keys.insert(session_id, *key);
+            return Ok(true);
+        }
+        Err(())
     }
 
     /// 远程终端：本机用户没关掉就提供（见 `host::terminal`）

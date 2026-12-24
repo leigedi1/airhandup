@@ -178,6 +178,16 @@ impl Hosting {
         }
     }
 
+    fn set_account_id(&self, id: Option<String>) {
+        match self {
+            Hosting::InProcess(_) => {
+                std::thread::spawn(move || host::set_account_id(id));
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetAccountId { id }),
+        }
+    }
+
     /// 托盘菜单里切换"允许远程终端"（见 `host::terminal`）。`hub`：本进程里的被控端用的状态（就是托盘的）
     fn set_remote_terminal(&self, hub: &StatusHub, on: bool) {
         match self {
@@ -544,6 +554,9 @@ enum Action {
     SetSingleController {
         on: bool,
     },
+    SetAccountId {
+        id: Option<String>,
+    },
     SetViewOnly {
         on: bool,
     },
@@ -639,6 +652,11 @@ fn do_action(app: &AppHandle, action: Action) {
         Action::SetSingleController { on } => {
             if let Some(h) = &state.services.lock().unwrap().host {
                 h.set_single_controller(&state.hub, on);
+            }
+        }
+        Action::SetAccountId { id } => {
+            if let Some(h) = &state.services.lock().unwrap().host {
+                h.set_account_id(id);
             }
         }
         Action::SetViewOnly { on } => {

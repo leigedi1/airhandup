@@ -124,6 +124,7 @@ class HostService : Service() {
             .put("input", InputService.isEnabled(this))
             .put("viewOnly", s.hostViewOnly)
             .put("singleController", s.singleController)
+            .put("accountId", app.account.flow.value.user?.id?.toString() ?: JSONObject.NULL)
             .put("touch", Injector.touchSupported)
             .put("actions", JSONArray(Injector.supportedActions()))
             // 本机的端到端加密身份：配对过的控制端靠它认出本机
@@ -431,6 +432,16 @@ class HostService : Service() {
         fun setSingleController(on: Boolean) {
             val h = instance?.handle ?: return
             if (h != 0L) Native.hostCall(h, JSONObject().put("op", "singleController").put("on", on).toString())
+        }
+
+        fun setAccountId(id: String?) {
+            val h = instance?.handle ?: return
+            if (h != 0L) {
+                Native.hostCall(
+                    h,
+                    JSONObject().put("op", "accountId").put("id", id ?: JSONObject.NULL).toString(),
+                )
+            }
         }
 
         /** 换一个配对码（在共享时才有配对码可换） */

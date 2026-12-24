@@ -24,6 +24,7 @@ export interface OpenOptions {
   pairing?: string | null;
   /** 从已有会话开应用或重新打开标签时，沿用原服务器。 */
   server?: string;
+  takeoverAccount?: string;
 }
 
 function targetFor(opts: OpenOptions) {
@@ -78,6 +79,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   let s: RemoteSession;
   try {
     s = new RemoteSession(target, code, settings, saved, opts.pairing, mode, extension);
+    if (opts.takeoverAccount) s.takeover(opts.takeoverAccount, false);
     attempt.session = s;
     await s.open();
   } catch (e) {

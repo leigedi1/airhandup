@@ -752,9 +752,15 @@ pub trait Gate: Send + Sync + 'static {
     }
     /// 这个控制端配对过
     fn is_known(&self, key: &PublicKey) -> bool;
-    /// 尝试登记并放行该控制端会话；开启单设备独占控制且已有其他活跃控制端时返回 false。
-    fn try_admit(&self, _session_id: u64, _key: &PublicKey) -> bool {
-        true
+    /// 尝试登记并放行该控制端会话。
+    /// 返回 `Ok(true)` 表示同账户接管成功（需要踢掉其他旧会话）；`Ok(false)` 表示正常放行；`Err(())` 表示被单设备独占模式拒绝。
+    fn try_admit(
+        &self,
+        _session_id: u64,
+        _key: &PublicKey,
+        _takeover_account: Option<&str>,
+    ) -> Result<bool, ()> {
+        Ok(false)
     }
     /// 本机只允许观看。普通桌面按观看权限接入，其他能操作本机的会话不能接入。
     fn view_only(&self) -> tokio::sync::watch::Receiver<bool> {
@@ -1018,6 +1024,7 @@ pub fn controller_intro(
         mode: SessionMode::Desktop,
         route: None,
         extension_position: None,
+        takeover_account: None,
     }
 }
 

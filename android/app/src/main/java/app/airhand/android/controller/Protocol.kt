@@ -166,7 +166,8 @@ object Commands {
         viewOnly: Boolean = false,
         extension: ExtensionResolution? = null,
         route: RoutePolicy = RoutePolicy.AUTO,
-    ): JSONObject = options(resume, settings, hostKey, pairing, audio, privacy).put("cmd", "connect").put("code", code)
+        takeoverAccount: String? = null,
+    ): JSONObject = options(resume, settings, hostKey, pairing, audio, privacy, takeoverAccount).put("cmd", "connect").put("code", code)
         .apply {
             if (route != RoutePolicy.AUTO) put("route", route.wire)
             if (terminal) put("terminal", true)
@@ -178,7 +179,7 @@ object Commands {
         }
 
     /** 连接选项（`ConnectOptions`） */
-    fun options(resume: String?, settings: Quality, hostKey: String?, pairing: String?, audio: Boolean, privacy: Boolean): JSONObject =
+    fun options(resume: String?, settings: Quality, hostKey: String?, pairing: String?, audio: Boolean, privacy: Boolean, takeoverAccount: String? = null): JSONObject =
         JSONObject()
             .put("resume", Resume.toJson(resume))
             .put("hostKey", hostKey ?: JSONObject.NULL)
@@ -186,6 +187,7 @@ object Commands {
             .put("settings", settings.toJson())
             .put("audio", audio)
             .put("privacy", privacy)
+            .apply { if (!takeoverAccount.isNullOrEmpty()) put("takeoverAccount", takeoverAccount) }
 
     fun input(sid: Int, events: JSONArray): JSONObject = cmd("input", sid).put("events", events)
     fun settings(sid: Int, q: Quality): JSONObject = cmd("settings", sid).put("settings", q.toJson())

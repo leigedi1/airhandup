@@ -62,6 +62,9 @@ pub struct HostConfig {
     /// 单设备独占控制：默认开启，开启后同时仅允许一台设备控制本机。
     #[serde(default = "default_true")]
     pub single_controller: bool,
+    /// 当前登录的账户 ID（用于同账户接管校验）
+    #[serde(default)]
+    pub account_id: Option<String>,
     /// 能接收多点触摸（Android 8+ 的连续手势）
     #[serde(default)]
     pub touch: bool,
@@ -107,6 +110,7 @@ pub enum Op {
     Permissions { input: bool },
     ViewOnly { on: bool },
     SingleController { on: bool },
+    AccountId { id: Option<String> },
     /// 屏幕采集失败（`None` 表示恢复了）
     Capture { failure: Option<String> },
     /// 声音采集失败（`None` 表示恢复了）
@@ -147,6 +151,7 @@ pub(crate) struct Shared {
     pub broadcast: broadcast::Sender<Encoded>,
     controllers: Mutex<Vec<ControllerView>>,
     active_keys: Mutex<HashMap<u64, String>>,
+    account_id: Mutex<Option<String>>,
     view_only: watch::Sender<bool>,
     single_controller: std::sync::atomic::AtomicBool,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
@@ -251,18 +256,36 @@ impl Gate for Shared {
         true
     }
 
-    fn try_admit(&self, session_id: u64, key: &PublicKey) -> bool {
+    fn try_admit(
+        &self,
+        session_id: u64,
+        key: &PublicKey,
+        takeover_account: Option<&str>,
+    ) -> Result<bool, ()> {
         let me = hex(key);
         let mut keys = self.active_keys.lock().unwrap();
-        if self
+        if !self
             .single_controller
             .load(std::sync::atomic::Ordering::Relaxed)
-            && keys.values().any(|k| k != &me)
         {
-            return false;
+            keys.insert(session_id, me);
+            return Ok(false);
         }
-        keys.insert(session_id, me);
-        true
+        if !keys.values().any(|k| k != &me) {
+            keys.insert(session_id, me);
+            return Ok(false);
+        }
+        let host_acc = self.account_id.lock().unwrap().clone();
+        if takeover_account.is_some()
+            && host_acc
+                .as_deref()
+                .is_some_and(|h| !h.is_empty() && Some(h) == takeover_account)
+        {
+            keys.retain(|_, k| k == &me);
+            keys.insert(session_id, me);
+            return Ok(true);
+        }
+        Err(())
     }
 }
 
@@ -301,6 +324,7 @@ impl Host {
             broadcast,
             controllers: Mutex::default(),
             active_keys: Mutex::default(),
+            account_id: Mutex::new(cfg.account_id.filter(|s| !s.trim().is_empty())),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
             single_controller: std::sync::atomic::AtomicBool::new(cfg.single_controller),
             pairing,
@@ -378,6 +402,10 @@ impl Host {
             Op::SingleController { on } => {
                 sh.single_controller
                     .store(on, std::sync::atomic::Ordering::Relaxed);
+            }
+            Op::AccountId { id } => {
+                *sh.account_id.lock().unwrap() =
+                    id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             }
             Op::Permissions { input } => {
                 let mut info = sh.info.lock().unwrap();

@@ -105,6 +105,11 @@ class RemoteSession(
     }
 
     private val client = app.controller
+    private var takeoverAccount: String? = null
+
+    fun setTakeoverAccount(accountId: String?) {
+        takeoverAccount = accountId
+    }
     val server = client.address
     val deviceId = deviceKey(server, code)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -355,8 +360,11 @@ class RemoteSession(
                 val withAudio = audioOn.value && !background
                 sentAudio = withAudio
                 // 防窥模式也在握手里就说：断线重连时对方一直保持着，它的屏幕不会在重连的间隙露出来
+                val takeover = takeoverAccount
+                takeoverAccount = null
                 val cmd = Commands.connect(code, resume, settings, hostKey, pairing, withAudio, privacyWanted,
-                    viewOnly = viewOnly, extension = extension, route = app.settings.value.route)
+                    viewOnly = viewOnly, extension = extension, route = app.settings.value.route,
+                    takeoverAccount = takeover)
                 val r = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }
                     .getOrElse { JSONObject().put("err", JSONObject().put("kind", "failed").put("detail", it.toString())) }
                 if (closed) {

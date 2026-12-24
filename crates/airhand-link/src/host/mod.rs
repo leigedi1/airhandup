@@ -113,6 +113,8 @@ pub struct Incoming {
     pub peer: Peer,
     /// 本机用户断开所有控制端时收到原因：会话应发 Bye 然后结束
     pub kick: watch::Receiver<ByeReason>,
+    /// 同账户接管广播：新会话接管时发送自己的 session_id，其他旧会话收到后立即发 Bye 并退出
+    pub takeover: tokio::sync::broadcast::Sender<u64>,
     /// 直连（见 [`crate::direct`]）：这条服务器连接上的 [`DirectHub`] 和服务器看到的本机地址；`None`：不建直连
     pub direct: Option<HostLink>,
     /// 一次粘贴经中转最多传多少（剪贴板里的文件，服务器在版本握手里说的，见 `airhand_proto::files`）：`None` 不限
@@ -241,6 +243,7 @@ where
     let mut sessions: JoinSet<u64> = JoinSet::new();
     // 每次发送都会让所有会话向控制端发送 Bye（带上这个原因）并结束
     let (kick_tx, _) = watch::channel(ByeReason::Kicked);
+    let (takeover_tx, _) = tokio::sync::broadcast::channel::<u64>(16);
     // 换钥过程中再次踢人：先保存当前回答，再轮换一次，覆盖两次操作之间发出的凭证。
     let mut rekey_again = false;
     loop {
@@ -256,6 +259,7 @@ where
                         code,
                         peer,
                         kick: kick_tx.subscribe(),
+                        takeover: takeover_tx.clone(),
                         direct: direct.as_ref().map(|(hub, _)| HostLink {
                             hub: hub.clone(),
                             observed,

@@ -65,6 +65,7 @@ interface AccountState {
   lastSyncedAt: number | null;
   modalOpen: boolean;
   wallpapers: Record<string, string>;
+  cloudCodes: string[];
 }
 
 function loadToken(): string {
@@ -96,6 +97,7 @@ function persistAuth(token: string, user: AccountUser | null) {
   if (isTauri()) {
     const data = token && user ? JSON.stringify({ token, user }) : "";
     void invoke("account_save", { data }).catch(() => {});
+    void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
   }
 }
 
@@ -108,7 +110,13 @@ let state: AccountState = {
   lastSyncedAt: null,
   modalOpen: false,
   wallpapers: {},
+  cloudCodes: [],
 };
+
+export function canTakeoverCode(code: string): boolean {
+  const digits = code.replace(/\D/g, "");
+  return !!state.user && !!digits && state.cloudCodes.includes(digits);
+}
 
 const listeners = new Set<() => void>();
 function emit(patch: Partial<AccountState>) {
@@ -163,6 +171,7 @@ export async function initAccount(): Promise<AccountUser | null> {
         const parsed = JSON.parse(raw) as { token?: string; user?: AccountUser };
         if (parsed.token && parsed.user) {
           emit({ token: parsed.token, user: parsed.user });
+          void invoke("app_action", { action: { cmd: "setAccountId", id: String(parsed.user.id) } }).catch(() => {});
         }
       }
     } catch {
@@ -337,10 +346,12 @@ export async function syncWithAccount(
       body: JSON.stringify({ devices: payload }),
     });
     const wallpapers: Record<string, string> = {};
+    const cloudCodes: string[] = [];
     for (const d of data.devices) {
+      if (d.code) cloudCodes.push(d.code.replace(/\D/g, ""));
       if (d.wallpaper) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
     }
-    emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers });
+    emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers, cloudCodes });
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

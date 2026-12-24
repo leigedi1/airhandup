@@ -378,6 +378,7 @@ pub struct Admitted {
     pub privacy: bool,
     pub mode: SessionMode,
     pub extension_position: Option<ExtensionPosition>,
+    pub takeover_account: Option<String>,
 }
 
 impl HostStreams {
@@ -422,6 +423,7 @@ impl HostStreams {
             privacy: r.intro.privacy,
             mode: r.intro.mode,
             extension_position: r.intro.extension_position,
+            takeover_account: r.intro.takeover_account,
         };
         info!(
             session_id,

@@ -457,6 +457,9 @@ pub struct ConnectOptions {
     pub extension: Option<airhand_proto::handshake::ExtensionResolution>,
     #[serde(default)]
     pub extension_position: Option<ExtensionPosition>,
+    /// 同账户接管时携带的账户 ID（仅在用户确认“是，接管”时设置）
+    #[serde(default)]
+    pub takeover_account: Option<String>,
 }
 
 #[derive(Clone)]
@@ -611,6 +614,7 @@ impl ControllerService {
             opts.privacy && !opts.view_only && opts.extension.is_none(),
         );
         intro.route = (opts.route != RoutePolicy::Auto).then_some(opts.route);
+        intro.takeover_account = opts.takeover_account.clone();
         intro.mode = match (
             opts.terminal,
             opts.application,
