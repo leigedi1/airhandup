@@ -410,6 +410,66 @@ fun PhoneSession(
             }
         }
 
+        val isUuUi = settings.sessionUiStyle == SessionUiStyle.UU
+        val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+        if (!covered && editor == null) {
+            if (isUuUi) {
+                if (isTablet) {
+                    if (!menu) {
+                        UuTabletFloatingButton(onClick = {
+                            view.gestures.cancel()
+                            keyboardOpen.value = false
+                            menu = true
+                        })
+                    }
+                } else if (!menu) {
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                        UuPhoneSideBar(
+                            onOpenMenu = {
+                                view.gestures.cancel()
+                                keyboardOpen.value = false
+                                menu = true
+                            },
+                            onKeyboard = { keyboardOpen.value = true },
+                            onShowDesktop = { kb.chord(listOf("MetaLeft", "KeyD")) },
+                            onShowWindows = {
+                                val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
+                                kb.chord(keys)
+                            },
+                        )
+                    }
+                }
+                val showMouseOverlay = !access.viewOnly && !covered && editor == null &&
+                    !inputBar && !imeVisible &&
+                    phase == RemoteSession.Phase.Live &&
+                    ((mode == UiMode.TRACKPAD && settings.showMouseButtons) ||
+                        (mode == UiMode.TOUCH && settings.showVirtualMouse))
+                if (showMouseOverlay) {
+                    UuMouseControlsOverlay(
+                        session = session,
+                        view = view,
+                        isTablet = isTablet,
+                        scale = settings.mouseButtonScale,
+                    )
+                }
+            } else {
+                MenuEdgeLine(
+                    atEnd = menuAtEnd,
+                    visible = !menu,
+                    bottomInset = barBottom + keysBar + navBar,
+                    onOpen = {
+                        view.gestures.cancel()
+                        keyboardOpen.value = false
+                        menu = true
+                    },
+                    onSwapSide = { menuAtEnd = !menuAtEnd },
+                    onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
+                        { keyboardOpen.value = !keyboardOpen.value }
+                    } else null,
+                )
+            }
+        }
+
         // 组字中的文字（拼音等），显示在特殊键上方
         if (imeVisible && kb.composing.isNotEmpty()) {
             Surface(
@@ -444,65 +504,6 @@ fun PhoneSession(
                     .align(Alignment.BottomCenter)
                     .height(navBar),
             )
-        }
-
-        val isUuUi = settings.sessionUiStyle == SessionUiStyle.UU
-        val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
-        if (!covered && editor == null) {
-            if (isUuUi) {
-                if (isTablet) {
-                    if (!menu) {
-                        UuTabletFloatingButton(onClick = {
-                            view.gestures.cancel()
-                            keyboardOpen.value = false
-                            menu = true
-                        })
-                    }
-                } else if (!menu) {
-                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
-                        UuPhoneSideBar(
-                            onOpenMenu = {
-                                view.gestures.cancel()
-                                keyboardOpen.value = false
-                                menu = true
-                            },
-                            onKeyboard = { keyboardOpen.value = true },
-                            onShowDesktop = { kb.chord(listOf("MetaLeft", "KeyD")) },
-                            onShowWindows = {
-                                val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
-                                kb.chord(keys)
-                            },
-                        )
-                    }
-                }
-                val showMouseOverlay = !access.viewOnly && !covered && editor == null &&
-                    phase == RemoteSession.Phase.Live &&
-                    ((mode == UiMode.TRACKPAD && settings.showMouseButtons) ||
-                        (mode == UiMode.TOUCH && settings.showVirtualMouse))
-                if (showMouseOverlay) {
-                    UuMouseControlsOverlay(
-                        session = session,
-                        view = view,
-                        isTablet = isTablet,
-                        scale = settings.mouseButtonScale,
-                    )
-                }
-            } else {
-                MenuEdgeLine(
-                    atEnd = menuAtEnd,
-                    visible = !menu,
-                    bottomInset = barBottom + keysBar + navBar,
-                    onOpen = {
-                        view.gestures.cancel()
-                        keyboardOpen.value = false
-                        menu = true
-                    },
-                    onSwapSide = { menuAtEnd = !menuAtEnd },
-                    onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
-                        { keyboardOpen.value = !keyboardOpen.value }
-                    } else null,
-                )
-            }
         }
 
         if (showTips && !covered) {

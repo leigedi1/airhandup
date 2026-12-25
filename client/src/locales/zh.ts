@@ -167,6 +167,8 @@ export default {
   "autostart.notInstalled": "先把 Airhand 拖进“应用程序”文件夹",
   "autostart.needsApproval": "要在系统设置里允许：点开关打开系统设置",
   "settings.remote": "远程访问",
+  "showSelfDevice.title": "在设备列表中显示本机",
+  "showSelfDevice.hint": "关闭时自动隐藏当前设备，避免自己连接自己；需要本机自连时可开启",
   "singleController.title": "单设备独占控制",
   "singleController.hint": "开启后，本机同时仅允许一台设备连接控制（无论电脑或手机）；关闭后允许多个设备同时控制",
   "lockOnEnd.title": "结束远程后锁屏",

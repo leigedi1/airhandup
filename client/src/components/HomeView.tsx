@@ -68,10 +68,14 @@ export function HomeView() {
   const t = useT();
   const relay = useStore(selectedRelay);
   const allDevices = useStore((s) => s.devices);
-  const devices = allDevices.filter((d) => d.server === relay.server);
+  const showSelfDevice = useStore((s) => s.showSelfDevice);
+  const host = useStore((s) => s.host);
+  const selfCode = host?.code?.replace(/\D/g, "") ?? "";
+  const devices = allDevices.filter(
+    (d) => d.server === relay.server && (showSelfDevice || !selfCode || d.code.replace(/\D/g, "") !== selfCode),
+  );
   const savingServers = useStore((s) => s.savingServers);
   const sessions = useStore((s) => s.sessions);
-  const host = useStore((s) => s.host);
   const preset = useStore((s) => s.draft.preset);
   const busy = useStore((s) => s.draft.busy || s.savingServers);
   const homeFocus = useStore((s) => s.homeFocus);

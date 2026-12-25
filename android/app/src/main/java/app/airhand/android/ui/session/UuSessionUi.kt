@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -140,11 +143,11 @@ internal fun UuPhoneSideBar(
 ) {
     Column(
         modifier
-            .width(62.dp)
+            .width(76.dp)
             .fillMaxHeight()
             .background(UuBarBg)
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -889,7 +892,7 @@ internal fun UuMouseControlsOverlay(
     val s = scale.coerceIn(0.6f, 1.6f)
     val btnSize = (if (isTablet) 60.dp else 54.dp) * s
     val glyphSize = (if (isTablet) 28.dp else 25.dp) * s
-    val sideEndPad = if (isTablet) 24.dp else 74.dp
+    val sideEndPad = if (isTablet) 24.dp else 88.dp
     val bottomPad = if (isTablet) 36.dp else 26.dp
     val trackW = (if (isTablet) 40.dp else 36.dp) * s
     val trackH = (if (isTablet) 174.dp else 156.dp) * s
@@ -958,7 +961,7 @@ internal fun UuMouseControlsOverlay(
         Box(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
         ) {
             // 底部居中：左键 + 右键（支持单手按住拖动或双手配合拖动选中）
             Row(

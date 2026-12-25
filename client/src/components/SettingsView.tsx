@@ -454,6 +454,7 @@ function GeneralPage() {
   const t = useT();
   const app = useStore((s) => s.app);
   const playRemoteSound = useStore((s) => s.playRemoteSound);
+  const showSelfDevice = useStore((s) => s.showSelfDevice);
   const soundSaveFailed = useStore((s) => s.soundSaveFailed);
   const web = api.kind === "web";
   return (
@@ -474,6 +475,12 @@ function GeneralPage() {
           desc={soundSaveFailed ? <span role="alert">{t("settings.soundSaveFailed")}</span> : t("settings.playRemoteSoundHint")}
           checked={playRemoteSound}
           onChange={store.setPlayRemoteSound}
+        />
+        <ToggleRow
+          title={t("showSelfDevice.title")}
+          desc={t("showSelfDevice.hint")}
+          checked={showSelfDevice}
+          onChange={store.setShowSelfDevice}
         />
         <Row title="Language / 语言">
           <LangSwitch />

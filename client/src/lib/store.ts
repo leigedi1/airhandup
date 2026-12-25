@@ -125,6 +125,7 @@ interface State {
    * 关掉时只看画面里的。所有会话通用，默认打开（见 session.ts 的 applyCursor）
    */
   localCursor: boolean;
+  showSelfDevice: boolean;
   /** Windows 桌面版默认只在窗口全屏时绘制；旧配置中的显式选择优先。 */
   softwareCursor: boolean | "fullscreen";
   /** 原始大小显示、画面比窗口大时画面怎么跟着指针移动（所有会话通用，见 scroll-style.ts） */
@@ -138,6 +139,7 @@ interface State {
 const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
+const SHOW_SELF_DEVICE_KEY = "airhand.showSelfDevice";
 const SOFTWARE_CURSOR_KEY = "airhand.softwareCursor";
 const PLAY_REMOTE_SOUND_KEY = "airhand.playRemoteSound";
 const SCROLL_STYLE_KEY = "airhand.scrollStyle";
@@ -188,6 +190,14 @@ export function loadLocalCursor(): boolean {
     return globalThis.localStorage?.getItem(LOCAL_CURSOR_KEY) !== "0";
   } catch {
     return true;
+  }
+}
+
+export function loadShowSelfDevice(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SHOW_SELF_DEVICE_KEY) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -267,6 +277,7 @@ let state: State = {
   soundSaveFailed: false,
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
+  showSelfDevice: loadShowSelfDevice(),
   softwareCursor: api.kind === "desktop"
     ? injected.__AIRHAND_SOFTWARE_CURSOR__ ?? (OS === "win" ? "fullscreen" : false)
     : loadToggle(SOFTWARE_CURSOR_KEY, undefined, false),
@@ -470,6 +481,11 @@ export const store = {
     saveLocal(LOCAL_CURSOR_KEY, localCursor ? "1" : "0");
     set({ localCursor });
     for (const s of state.sessions.filter(isDesktop)) s.refreshCursor();
+  },
+  setShowSelfDevice: (showSelfDevice: boolean) => {
+    if (showSelfDevice === state.showSelfDevice) return;
+    saveLocal(SHOW_SELF_DEVICE_KEY, showSelfDevice ? "1" : "0");
+    set({ showSelfDevice });
   },
   /** 滚屏方式：记下来，下一次移动指针时生效 */
   setScrollStyle: (scrollStyle: ScrollStyle) => {

@@ -161,6 +161,8 @@ const en: Record<MsgKey, Msg> = {
   "autostart.notInstalled": "Move Airhand to the Applications folder first",
   "autostart.needsApproval": "Needs to be allowed in System Settings: click the switch to open it",
   "settings.remote": "Remote access",
+  "showSelfDevice.title": "Show this device in device list",
+  "showSelfDevice.hint": "Hide this device by default to avoid connecting to yourself; turn on if you need self-connection",
   "singleController.title": "Single-controller mode",
   "singleController.hint": "When enabled, only one device (PC or mobile) can control this device at a time. Turn off to allow multiple simultaneous controllers.",
   "lockOnEnd.title": "Lock the screen when remote control ends",

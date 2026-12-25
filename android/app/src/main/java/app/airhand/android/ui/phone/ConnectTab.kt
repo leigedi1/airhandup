@@ -202,7 +202,12 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
     val pendingActions by key(client) { client.pendingActions.collectAsState() }
     val presence by key(client) { client.devicePresence.collectAsState() }
-    val devices = app.devices.flow.collectAsState().value.filter { it.server.equals(address, true) }
+    val hostState by HostState.flow.collectAsState()
+    val selfCode = (hostState.code ?: app.hostCodes.load()?.code?.toString())?.filter { it.isDigit() }.orEmpty()
+    val devices = app.devices.flow.collectAsState().value.filter {
+        it.server.equals(address, true) &&
+            (settings.showSelfDevice || selfCode.isEmpty() || it.code.filter(Char::isDigit) != selfCode)
+    }
     val session by app.session.collectAsState()
     val phase = key(session) { session?.phase?.collectAsState()?.value }
     val terminals by app.terminals.collectAsState()
@@ -219,7 +224,6 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var onlineExpanded by rememberSaveable { mutableStateOf(true) }
     var offlineExpanded by rememberSaveable { mutableStateOf(true) }
     val accountState by app.account.flow.collectAsState()
-    val hostState by HostState.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
     var confirming by remember { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
     // 配对重试沿用原会话的连接方式（null 是终端），不用可能已改变的首页选项。

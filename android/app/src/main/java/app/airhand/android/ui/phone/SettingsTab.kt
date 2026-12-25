@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Sync
@@ -223,6 +224,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         s.sessionUiStyle == SessionUiStyle.UU,
                     ) { v ->
                         app.updateSettings { it.copy(sessionUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
+                    }
+                    Toggle(
+                        Icons.Outlined.DesktopWindows,
+                        "在设备列表中显示本机",
+                        "关闭时自动隐藏本机，避免自己连接自己；需要本机自连时可开启",
+                        s.showSelfDevice,
+                    ) { v ->
+                        app.updateSettings { it.copy(showSelfDevice = v) }
                     }
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
                         app.updateSettings { it.copy(doubleTapKeyboard = v) }
