@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
 
-<h1 align="center">Airhand</h1>
+<h1 align="center">Airhandup</h1>
 
 <p align="center"><b>High-performance, low-latency remote desktop</b><br>QUIC transport · hardware encoding and decoding · up to 120 fps<br>Windows · macOS · Linux · Android · iOS · browser</p>
 
