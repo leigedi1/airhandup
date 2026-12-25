@@ -62,8 +62,13 @@ pub(super) fn verify(
         return None;
     }
     let version = signed.version;
-    let name = format!("Airhand_{version}_{suffix}");
-    let file = signed.assets.get(&name)?;
+    let name_up = format!("Airhandup_{version}_{suffix}");
+    let name_old = format!("Airhand_{version}_{suffix}");
+    let (name, file) = if let Some(f) = signed.assets.get(&name_up) {
+        (name_up, f)
+    } else {
+        (name_old.clone(), signed.assets.get(&name_old)?)
+    };
     if !(1..=super::install::MAX_SIZE).contains(&file.size) {
         return None;
     }

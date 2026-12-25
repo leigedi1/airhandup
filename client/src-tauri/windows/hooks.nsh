@@ -60,7 +60,7 @@
 ; （2052 简体中文、1033 英语，和 tauri.conf.json 的 languages 对应）。
 
 ; 和模板的 UNINSTKEY 一样（${PRODUCTNAME} 是 Airhand）
-!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airhand"
+!define AIRHAND_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Airhandup"
 !define AIRHAND_RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 ; 和 src/winsvc/user.rs 一样：仅为当前用户安装时记下安装位置的地方。不分大小写的话它也是模板的 ${MANUKEY}，只删自己的值
 !define AIRHAND_USERKEY "Software\Airhand"
@@ -91,8 +91,8 @@ Var AirhandExisting
 Var AirhandRelaunch
 
 ; 安装方式页面（MultiUser.nsh）上的说明：写清楚两种方式的区别
-LangString AirhandModeTop 2052 "为所有用户安装：Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制，开机后不用登录就能连上。$\r$\n$\r$\n仅为我安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。"
-LangString AirhandModeTop 1033 "For all users: Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too, even before anyone signs in.$\r$\n$\r$\nJust for me: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed."
+LangString AirhandModeTop 2052 "为所有用户安装：Airhandup 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制，开机后不用登录就能连上。$\r$\n$\r$\n仅为我安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。"
+LangString AirhandModeTop 1033 "For all users: Airhandup runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too, even before anyone signs in.$\r$\n$\r$\nJust for me: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed."
 LangString AirhandModeAllUsers 2052 "为所有用户安装（推荐）"
 LangString AirhandModeAllUsers 1033 "Install for all users (recommended)"
 LangString AirhandModeCurrentUser 2052 "仅为我安装"
@@ -103,47 +103,47 @@ LangString AirhandModeCurrentUser 1033 "Install just for me"
 !define MULTIUSER_PAGE_CUSTOMFUNCTION_PRE AirhandModePagePre
 
 ; 普通账户、没装过：问要不要为所有用户安装
-LangString AirhandAskAllUsers 2052 "要为所有用户安装 Airhand 吗？$\r$\n$\r$\n为所有用户安装（推荐）：Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制。需要输入管理员密码。$\r$\n$\r$\n仅为你安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。$\r$\n$\r$\n选“是”为所有用户安装，选“否”仅为你安装。"
-LangString AirhandAskAllUsers 1033 "Install Airhand for all users?$\r$\n$\r$\nFor all users (recommended): Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too. Needs an administrator password.$\r$\n$\r$\nJust for you: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed.$\r$\n$\r$\nChoose Yes to install for all users, No to install just for you."
+LangString AirhandAskAllUsers 2052 "要为所有用户安装 Airhandup 吗？$\r$\n$\r$\n为所有用户安装（推荐）：Airhandup 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制。需要输入管理员密码。$\r$\n$\r$\n仅为你安装：不需要管理员权限，但上面这些都不行，以管理员身份运行的窗口也只能看、不能操作。$\r$\n$\r$\n选“是”为所有用户安装，选“否”仅为你安装。"
+LangString AirhandAskAllUsers 1033 "Install Airhandup for all users?$\r$\n$\r$\nFor all users (recommended): Airhandup runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled too. Needs an administrator password.$\r$\n$\r$\nJust for you: no administrator rights needed, but none of the above, and windows running as administrator can only be viewed.$\r$\n$\r$\nChoose Yes to install for all users, No to install just for you."
 ; 普通账户、为所有用户装过
-LangString AirhandUpgradeNeedsAdmin 2052 "这台电脑已经为所有用户安装了 Airhand，升级或重新安装需要管理员权限。$\r$\n$\r$\n点“确定”后按提示输入管理员密码。"
-LangString AirhandUpgradeNeedsAdmin 1033 "Airhand is installed for all users on this computer, so upgrading or reinstalling it needs administrator rights.$\r$\n$\r$\nClick OK, then enter an administrator password when asked."
+LangString AirhandUpgradeNeedsAdmin 2052 "这台电脑已经为所有用户安装了 Airhandup，升级或重新安装需要管理员权限。$\r$\n$\r$\n点“确定”后按提示输入管理员密码。"
+LangString AirhandUpgradeNeedsAdmin 1033 "Airhandup is installed for all users on this computer, so upgrading or reinstalling it needs administrator rights.$\r$\n$\r$\nClick OK, then enter an administrator password when asked."
 LangString AirhandNoAdmin 2052 "没有获得管理员权限，安装程序将退出。"
 LangString AirhandNoAdmin 1033 "Didn't get administrator rights, Setup will exit."
-LangString AirhandUninstallNeedsAdmin 2052 "卸载为所有用户安装的 Airhand 需要管理员权限。"
-LangString AirhandUninstallNeedsAdmin 1033 "Uninstalling Airhand installed for all users needs administrator rights."
-LangString AirhandUserFailed 2052 "无法完成 Airhand 的安装（$0），Airhand 不能运行。"
-LangString AirhandUserFailed 1033 "Can't finish installing Airhand ($0), it won't run."
-LangString AirhandServiceFailed 2052 "无法安装 Airhand 系统服务（$0），本机将不能被远程控制。"
-LangString AirhandServiceFailed 1033 "Can't install the Airhand system service ($0), this computer can't be controlled remotely."
+LangString AirhandUninstallNeedsAdmin 2052 "卸载为所有用户安装的 Airhandup 需要管理员权限。"
+LangString AirhandUninstallNeedsAdmin 1033 "Uninstalling Airhandup installed for all users needs administrator rights."
+LangString AirhandUserFailed 2052 "无法完成 Airhandup 的安装（$0），Airhandup 不能运行。"
+LangString AirhandUserFailed 1033 "Can't finish installing Airhandup ($0), it won't run."
+LangString AirhandServiceFailed 2052 "无法安装 Airhandup 系统服务（$0），本机将不能被远程控制。"
+LangString AirhandServiceFailed 1033 "Can't install the Airhandup system service ($0), this computer can't be controlled remotely."
 
 ; 虚拟显示器驱动（见文件开头）
-LangString AirhandAskVdd 2052 "要安装虚拟显示器驱动吗？$\r$\n$\r$\n装上之后：$\r$\n• 可以把手机、平板等用作这台电脑的无线扩展屏；$\r$\n• 这台电脑的显示器关了电源（或者没接显示器）也能被远程控制；$\r$\n• 防窥时可选物理屏幕隔离，连锁屏和 UAC 提示也能隐藏。隐私屏保不需要这个驱动。$\r$\n$\r$\n驱动来自开源项目 Virtual Display Driver（MIT 许可），平时停用着，不显示任何东西。Windows 可能会问是否安装发布者为$\"SignPath Foundation$\"的设备软件，请选择安装。$\r$\n$\r$\n以后也可以以管理员身份运行 airhand.exe --install-vdd 安装；卸载 Airhand 时可以选择一起删除。"
-LangString AirhandAskVdd 1033 "Install the virtual display driver?$\r$\n$\r$\nWith it:$\r$\n• a phone or tablet can act as a wireless second display for this computer;$\r$\n• this computer can be controlled remotely even when its monitor is switched off (or there's no monitor);$\r$\n• you can choose physical display isolation to hide even the lock screen and UAC prompts. The privacy screen doesn't need this driver.$\r$\n$\r$\nThe driver comes from the open-source Virtual Display Driver project (MIT license) and stays disabled, showing nothing, until it's needed. Windows may ask whether to install device software from $\"SignPath Foundation$\": choose Install.$\r$\n$\r$\nYou can also install it later by running airhand.exe --install-vdd as administrator, and remove it when uninstalling Airhand."
+LangString AirhandAskVdd 2052 "要安装虚拟显示器驱动吗？$\r$\n$\r$\n装上之后：$\r$\n• 可以把手机、平板等用作这台电脑的无线扩展屏；$\r$\n• 这台电脑的显示器关了电源（或者没接显示器）也能被远程控制；$\r$\n• 防窥时可选物理屏幕隔离，连锁屏和 UAC 提示也能隐藏。隐私屏保不需要这个驱动。$\r$\n$\r$\n驱动来自开源项目 Virtual Display Driver（MIT 许可），平时停用着，不显示任何东西。Windows 可能会问是否安装发布者为$\"SignPath Foundation$\"的设备软件，请选择安装。$\r$\n$\r$\n以后也可以以管理员身份运行 airhand.exe --install-vdd 安装；卸载 Airhandup 时可以选择一起删除。"
+LangString AirhandAskVdd 1033 "Install the virtual display driver?$\r$\n$\r$\nWith it:$\r$\n• a phone or tablet can act as a wireless second display for this computer;$\r$\n• this computer can be controlled remotely even when its monitor is switched off (or there's no monitor);$\r$\n• you can choose physical display isolation to hide even the lock screen and UAC prompts. The privacy screen doesn't need this driver.$\r$\n$\r$\nThe driver comes from the open-source Virtual Display Driver project (MIT license) and stays disabled, showing nothing, until it's needed. Windows may ask whether to install device software from $\"SignPath Foundation$\": choose Install.$\r$\n$\r$\nYou can also install it later by running airhand.exe --install-vdd as administrator, and remove it when uninstalling Airhandup."
 LangString AirhandVddFailed 2052 "没能安装虚拟显示器驱动：显示器关了电源时不能远程控制，也不能使用无线扩展屏和物理屏幕隔离。$\r$\n$\r$\n以后可以以管理员身份运行 airhand.exe --install-vdd 重试。"
 LangString AirhandVddFailed 1033 "Couldn't install the virtual display driver: wireless second display, remote control with the monitor off and physical display isolation aren't available.$\r$\n$\r$\nYou can retry later by running airhand.exe --install-vdd as administrator."
-LangString AirhandVddForeign 2052 "这台电脑已经装有别的程序（例如 Sunshine）在用的 Virtual Display Driver。Airhand 不改动它，所以不能使用物理屏幕隔离，显示器关了电源时也不能远程控制。"
-LangString AirhandVddForeign 1033 "Another program (Sunshine, for example) already uses a Virtual Display Driver on this computer. Airhand leaves it alone, so physical display isolation isn't available and this computer can't be controlled while its monitor is off."
+LangString AirhandVddForeign 2052 "这台电脑已经装有别的程序（例如 Sunshine）在用的 Virtual Display Driver。Airhandup 不改动它，所以不能使用物理屏幕隔离，显示器关了电源时也不能远程控制。"
+LangString AirhandVddForeign 1033 "Another program (Sunshine, for example) already uses a Virtual Display Driver on this computer. Airhandup leaves it alone, so physical display isolation isn't available and this computer can't be controlled while its monitor is off."
 LangString AirhandVddPageTitle 2052 "虚拟显示器驱动"
 LangString AirhandVddPageTitle 1033 "Virtual display driver"
 LangString AirhandVddPageSubtitle 2052 "选择是否一起删除"
 LangString AirhandVddPageSubtitle 1033 "Choose whether to remove it too"
-LangString AirhandVddPageText 2052 "安装 Airhand 时装了虚拟显示器驱动（Virtual Display Driver），无线扩展屏、显示器关了电源时的远程控制和物理屏幕隔离用的就是它。$\r$\n$\r$\n它平时停用着，不显示任何东西。留着的话，以后重新安装 Airhand 时不用再装；也可以之后在设备管理器的$\"显示适配器$\"里卸载它。"
-LangString AirhandVddPageText 1033 "The virtual display driver (Virtual Display Driver) was installed with Airhand: wireless second display, remote control while the monitor is off and physical display isolation use it.$\r$\n$\r$\nIt stays disabled and shows nothing. If you keep it, reinstalling Airhand later won't need to install it again; you can also uninstall it later under $\"Display adapters$\" in Device Manager."
+LangString AirhandVddPageText 2052 "安装 Airhandup 时装了虚拟显示器驱动（Virtual Display Driver），无线扩展屏、显示器关了电源时的远程控制和物理屏幕隔离用的就是它。$\r$\n$\r$\n它平时停用着，不显示任何东西。留着的话，以后重新安装 Airhandup 时不用再装；也可以之后在设备管理器的$\"显示适配器$\"里卸载它。"
+LangString AirhandVddPageText 1033 "The virtual display driver (Virtual Display Driver) was installed with Airhandup: wireless second display, remote control while the monitor is off and physical display isolation use it.$\r$\n$\r$\nIt stays disabled and shows nothing. If you keep it, reinstalling Airhandup later won't need to install it again; you can also uninstall it later under $\"Display adapters$\" in Device Manager."
 LangString AirhandVddRemove 2052 "同时删除虚拟显示器驱动"
 LangString AirhandVddRemove 1033 "Also remove the virtual display driver"
 
 ; 虚拟 USB 设备的驱动 usbip-win2（见文件开头）
-LangString AirhandAskUsbip 2052 "要安装虚拟 USB 设备驱动 usbip-win2 吗？$\r$\n$\r$\n装上后，Windows 会把远程键鼠识别为 USB 键盘和鼠标。不装也能用普通的远程键鼠输入。$\r$\n$\r$\n这台电脑要接收远程手柄、麦克风和摄像头，或把远程画面输出给本机 OBS 等软件，需要这个驱动。$\r$\n$\r$\nusbip-win2 是免费的开源 USB/IP 驱动（BSD 许可，有微软的签名），随安装包带着，作为单独的程序装上，以后可以在$\"设置 → 应用$\"里卸载。安装时这台电脑的 USB 设备（键盘、鼠标等）会断开一两秒再恢复；usbip-win2 建议装好后重新启动一次电脑。$\r$\n$\r$\n现在不装的话，以后重新运行 Airhand 的安装程序会再问。"
-LangString AirhandAskUsbip 1033 "Install the virtual USB device driver usbip-win2?$\r$\n$\r$\nWith it, Windows sees the remote keyboard and mouse as USB devices. Ordinary remote keyboard and mouse input also works without it.$\r$\n$\r$\nThis computer needs the driver to receive remote gamepads, microphones and cameras, or to make the remote screen available to local apps such as OBS.$\r$\n$\r$\nusbip-win2 is a free, open-source USB/IP driver (BSD license, signed by Microsoft). It's shipped with this installer and installed as a separate program, which you can remove under Settings → Apps. While it installs, this computer's USB devices (keyboard, mouse…) disconnect for a second or two; usbip-win2 recommends restarting the computer afterwards.$\r$\n$\r$\nIf you skip it now, running the Airhand installer again asks again."
+LangString AirhandAskUsbip 2052 "要安装虚拟 USB 设备驱动 usbip-win2 吗？$\r$\n$\r$\n装上后，Windows 会把远程键鼠识别为 USB 键盘和鼠标。不装也能用普通的远程键鼠输入。$\r$\n$\r$\n这台电脑要接收远程手柄、麦克风和摄像头，或把远程画面输出给本机 OBS 等软件，需要这个驱动。$\r$\n$\r$\nusbip-win2 是免费的开源 USB/IP 驱动（BSD 许可，有微软的签名），随安装包带着，作为单独的程序装上，以后可以在$\"设置 → 应用$\"里卸载。安装时这台电脑的 USB 设备（键盘、鼠标等）会断开一两秒再恢复；usbip-win2 建议装好后重新启动一次电脑。$\r$\n$\r$\n现在不装的话，以后重新运行 Airhandup 的安装程序会再问。"
+LangString AirhandAskUsbip 1033 "Install the virtual USB device driver usbip-win2?$\r$\n$\r$\nWith it, Windows sees the remote keyboard and mouse as USB devices. Ordinary remote keyboard and mouse input also works without it.$\r$\n$\r$\nThis computer needs the driver to receive remote gamepads, microphones and cameras, or to make the remote screen available to local apps such as OBS.$\r$\n$\r$\nusbip-win2 is a free, open-source USB/IP driver (BSD license, signed by Microsoft). It's shipped with this installer and installed as a separate program, which you can remove under Settings → Apps. While it installs, this computer's USB devices (keyboard, mouse…) disconnect for a second or two; usbip-win2 recommends restarting the computer afterwards.$\r$\n$\r$\nIf you skip it now, running the Airhandup installer again asks again."
 LangString AirhandUsbipNeedsAdmin 2052 "安装它需要管理员权限：Windows 会请你确认（普通账户要输入管理员密码）。"
 LangString AirhandUsbipNeedsAdmin 1033 "Installing it needs administrator rights: Windows will ask you to confirm (other accounts need an administrator password)."
-LangString AirhandUsbipFailed 2052 "没能安装 usbip-win2（$0），这台电脑暂时不能使用虚拟 USB 手柄、麦克风和摄像头。$\r$\n$\r$\n以后可以重新运行 Airhand 的安装程序再装，或者从 github.com/vadimgrn/usbip-win2/releases 下载安装。"
-LangString AirhandUsbipFailed 1033 "Couldn't install usbip-win2 ($0). Virtual USB gamepads, microphones and cameras are unavailable for now.$\r$\n$\r$\nYou can run the Airhand installer again later, or install it from github.com/vadimgrn/usbip-win2/releases."
+LangString AirhandUsbipFailed 2052 "没能安装 usbip-win2（$0），这台电脑暂时不能使用虚拟 USB 手柄、麦克风和摄像头。$\r$\n$\r$\n以后可以重新运行 Airhandup 的安装程序再装，或者从 github.com/vadimgrn/usbip-win2/releases 下载安装。"
+LangString AirhandUsbipFailed 1033 "Couldn't install usbip-win2 ($0). Virtual USB gamepads, microphones and cameras are unavailable for now.$\r$\n$\r$\nYou can run the Airhandup installer again later, or install it from github.com/vadimgrn/usbip-win2/releases."
 
 ; 选择安装目录的页面：说明可安装到任意盘符的非系统目录
-LangString AirhandDirTop 2052 "可安装到任意盘符的非系统目录（如 D:\Airhand）。为所有用户安装时将注册系统服务并自动加固目录权限；仅为我安装时不能装在 Program Files 或 Windows 文件夹里。"
-LangString AirhandDirTop 1033 "You can install Airhand to any non-system folder on any drive (e.g. D:\Airhand). Installing just for you cannot use Program Files or the Windows folder."
+LangString AirhandDirTop 2052 "可安装到任意盘符的非系统目录（如 D:\Airhandup）。为所有用户安装时将注册系统服务并自动加固目录权限；仅为我安装时不能装在 Program Files 或 Windows 文件夹里。"
+LangString AirhandDirTop 1033 "You can install Airhandup to any non-system folder on any drive (e.g. D:\Airhandup). Installing just for you cannot use Program Files or the Windows folder."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(AirhandDirTop)"
 
 ; ───────────────────────────── 安装程序 ─────────────────────────────

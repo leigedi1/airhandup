@@ -183,11 +183,13 @@ object UpdateCheck {
             val pre = r.optBoolean("prerelease") || v.prerelease
             if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
             if (best != null && v <= best.first) continue
-            val name = "Airhand_${v}_$suffix"
+            val nameUp = "Airhandup_${v}_$suffix"
+            val nameOld = "Airhand_${v}_$suffix"
             val assets = r.optJSONArray("assets") ?: JSONArray()
             fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
                 .firstOrNull { it.optString("name") == n && it.optString("browser_download_url").startsWith(download) }
-            val apk = asset(name) ?: continue
+            val apk = asset(nameUp) ?: asset(nameOld) ?: continue
+            val name = apk.optString("name")
             val html = r.optString("html_url")
             best = v to UpdateRelease(
                 version = v.toString(),
