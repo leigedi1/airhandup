@@ -183,6 +183,7 @@ data class Settings(
     val showVirtualMouse: Boolean = false,
     val mouseButtonScale: Float = 1.0f,
     val showSelfDevice: Boolean = false,
+    val keysBarExpanded: Boolean = true,
 ) {
     fun quality(effective: Codec = Codec.fromWire(codec) ?: Codec.H264) =
         Quality(fps, kbps, maxShort, adaptive, effective)
@@ -243,6 +244,7 @@ data class Settings(
         .put("showVirtualMouse", showVirtualMouse)
         .put("mouseButtonScale", mouseButtonScale.toDouble())
         .put("showSelfDevice", showSelfDevice)
+        .put("keysBarExpanded", keysBarExpanded)
         .put("preferExtension", preferExtension)
 
     companion object {
@@ -316,6 +318,7 @@ data class Settings(
                 showVirtualMouse = o.optBoolean("showVirtualMouse", d.showVirtualMouse),
                 mouseButtonScale = o.optDouble("mouseButtonScale", d.mouseButtonScale.toDouble()).toFloat().coerceIn(0.6f, 1.6f),
                 showSelfDevice = o.optBoolean("showSelfDevice", d.showSelfDevice),
+                keysBarExpanded = o.optBoolean("keysBarExpanded", d.keysBarExpanded),
                 preferExtension = o.optBoolean("preferExtension", d.preferExtension),
             )
         }

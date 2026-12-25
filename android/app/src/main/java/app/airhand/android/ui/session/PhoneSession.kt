@@ -7,6 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -488,11 +493,17 @@ fun PhoneSession(
                 kb,
                 os,
                 compact = landscape,
+                expanded = settings.keysBarExpanded,
+                onToggleExpanded = {
+                    val next = !settings.keysBarExpanded
+                    if (!next) shortcutsOpen = false
+                    app.updateSettings { it.copy(keysBarExpanded = next) }
+                },
                 shortcuts = shortcutPanel,
                 onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
                 onHide = { keyboardOpen.value = false },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomStart)
                     .padding(bottom = barBottom)
                     .height(keysBar),
             )
@@ -1618,46 +1629,69 @@ private fun KeysBar(
     kb: KeyboardController,
     os: OsKind,
     compact: Boolean = false,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {},
     shortcuts: Boolean = false,
     onShortcuts: (() -> Unit)?,
     onHide: () -> Unit,
     modifier: Modifier,
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
-    Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
-        Row(Modifier.height(if (compact) 36.dp else 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    val barMod = if (expanded) {
+        modifier.fillMaxWidth().background(Color(0xFF1B1F2B))
+    } else {
+        modifier.clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp)).background(Color(0xCC1B1F2B))
+    }
+    Column(barMod) {
+        Row(
+            Modifier
+                .height(if (compact) 36.dp else 44.dp)
+                .padding(start = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Key(if (expanded) "〈" else "〉", compact, onClick = onToggleExpanded)
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandHorizontally(tween(180)) + fadeIn(tween(150)),
+                exit = shrinkHorizontally(tween(180)) + fadeOut(tween(150)),
             ) {
-                Key("Esc", compact) { kb.press("Escape") }
-                Key("Tab", compact) { kb.press("Tab") }
-                ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
-                ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
-                ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
-                ModKey(meta, kb, KeyboardController.Mod.META, compact)
-                Key("←", compact) { kb.press("ArrowLeft") }
-                Key("↑", compact) { kb.press("ArrowUp") }
-                Key("↓", compact) { kb.press("ArrowDown") }
-                Key("→", compact) { kb.press("ArrowRight") }
-                Key("Del", compact) { kb.press("Delete") }
-                Key("Home", compact) { kb.press("Home") }
-                Key("End", compact) { kb.press("End") }
-                Key("PgUp", compact) { kb.press("PageUp") }
-                Key("PgDn", compact) { kb.press("PageDown") }
-                for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
-            }
-            if (onShortcuts != null) {
-                Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
-            }
-            IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
-                Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Key("Esc", compact) { kb.press("Escape") }
+                        Key("Tab", compact) { kb.press("Tab") }
+                        ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
+                        ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
+                        ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
+                        ModKey(meta, kb, KeyboardController.Mod.META, compact)
+                        Key("←", compact) { kb.press("ArrowLeft") }
+                        Key("↑", compact) { kb.press("ArrowUp") }
+                        Key("↓", compact) { kb.press("ArrowDown") }
+                        Key("→", compact) { kb.press("ArrowRight") }
+                        Key("Home", compact) { kb.press("Home") }
+                        Key("End", compact) { kb.press("End") }
+                        Key("PgUp", compact) { kb.press("PageUp") }
+                        Key("PgDn", compact) { kb.press("PageDown") }
+                        for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                    }
+                    if (onShortcuts != null) {
+                        Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
+                    }
+                    IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
+                        Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                    }
+                }
             }
         }
-        if (shortcuts) {
+        if (expanded && shortcuts) {
             // 没套 Surface：面板里没写颜色的字和图标用白色（不然是黑色）
             CompositionLocalProvider(LocalContentColor provides Color.White) {
                 Column(
