@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
 
-<h1 align="center">Airhand</h1>
+<h1 align="center">Airhandup</h1>
 
 <p align="center"><b>高性能、低延迟的远程桌面</b><br>QUIC 传输 · 硬件编解码 · 最高 120 fps<br>Windows · macOS · Linux · Android · iOS · 浏览器</p>
 
