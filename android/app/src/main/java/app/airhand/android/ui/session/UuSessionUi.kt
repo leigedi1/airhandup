@@ -1,9 +1,13 @@
 package app.airhand.android.ui.session
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,9 +73,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,12 +91,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.airhand.android.AirhandApp
+import app.airhand.android.controller.Input
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Codec
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Preset
 import app.airhand.android.core.Quality
 import app.airhand.android.data.deviceKey
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val UuBlue = Color(0xFF1677FF)
@@ -339,7 +353,7 @@ internal fun UuSessionMenu(
                                 }
                             }
 
-                            // 屏幕触控 | 鼠标指针 双段切换 + 隐藏系统鼠标
+                            // 屏幕触控 | 鼠标指针 双段切换（按模式显示对应开关）
                             Surface(color = UuCardBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -352,18 +366,62 @@ internal fun UuSessionMenu(
                                         UuSegBtn("屏幕触控", mode == UiMode.TOUCH, Modifier.weight(1f)) { onMode(UiMode.TOUCH) }
                                         UuSegBtn("鼠标指针", mode == UiMode.TRACKPAD, Modifier.weight(1f)) { onMode(UiMode.TRACKPAD) }
                                     }
-                                    Row(
-                                        Modifier.padding(horizontal = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(Icons.Outlined.VisibilityOff, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("隐藏系统鼠标", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
-                                        Switch(
-                                            checked = !settings.localCursor,
-                                            onCheckedChange = { off -> app.updateSettings { it.copy(localCursor = !off) } },
-                                        )
+                                    if (mode == UiMode.TRACKPAD) {
+                                        Row(
+                                            Modifier.padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("显示鼠标按键", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Switch(
+                                                checked = settings.showMouseButtons,
+                                                onCheckedChange = { on -> app.updateSettings { it.copy(showMouseButtons = on) } },
+                                            )
+                                        }
+                                        HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
+                                        Row(
+                                            Modifier.padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Outlined.VisibilityOff, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("隐藏系统鼠标", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Switch(
+                                                checked = !settings.localCursor,
+                                                onCheckedChange = { off -> app.updateSettings { it.copy(localCursor = !off) } },
+                                            )
+                                        }
+                                    } else {
+                                        Row(
+                                            Modifier.padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text("平板触控模式", color = Color.White, fontSize = 13.5.sp)
+                                                Text(
+                                                    "支持多点触控，建议玩原神、杀戮尖塔等游戏触屏版时开启。",
+                                                    color = UuTextSub,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 14.sp,
+                                                )
+                                            }
+                                            Switch(
+                                                checked = settings.tabletTouchMode,
+                                                onCheckedChange = { on -> app.updateSettings { it.copy(tabletTouchMode = on) } },
+                                            )
+                                        }
+                                        HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
+                                        Row(
+                                            Modifier.padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("虚拟鼠标", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Switch(
+                                                checked = settings.showVirtualMouse,
+                                                onCheckedChange = { on -> app.updateSettings { it.copy(showVirtualMouse = on) } },
+                                            )
+                                        }
                                     }
+                                    HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
                                     Row(
                                         Modifier.padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -758,5 +816,269 @@ private fun UuDisplaySubPage(session: RemoteSession) {
                 }
             }
         }
+    }
+}
+
+private enum class AutoScrollDir(val dx: Int, val dy: Int, val arrow: String) {
+    UP(0, 60, "↑"),
+    DOWN(0, -60, "↓"),
+    LEFT(60, 0, "←"),
+    RIGHT(-60, 0, "→"),
+}
+
+/** 固定位置鼠标快捷按键：底部居中左/右键 + 右侧中段持续滚轮/上下滚轮条（适配手机与平板） */
+@Composable
+internal fun UuMouseControlsOverlay(
+    session: RemoteSession,
+    isTablet: Boolean,
+) {
+    val btnSize = if (isTablet) 60.dp else 54.dp
+    val sideEndPad = if (isTablet) 24.dp else 74.dp
+    val bottomPad = if (isTablet) 36.dp else 26.dp
+
+    var autoDir by remember { mutableStateOf<AutoScrollDir?>(null) }
+    var leftPressed by remember { mutableStateOf(false) }
+    var rightPressed by remember { mutableStateOf(false) }
+    var sliderOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    val density = LocalDensity.current
+    val maxSliderPx = with(density) { (if (isTablet) 56.dp else 48.dp).toPx() }
+
+    // 持续滚轮：激活后按固定间隔持续发送滚轮事件
+    LaunchedEffect(autoDir) {
+        val dir = autoDir ?: return@LaunchedEffect
+        while (true) {
+            session.input(listOf(Input.wheel(dir.dx, dir.dy)))
+            delay(45L)
+        }
+    }
+
+    // 滚轮滑块：偏离中心时按拖动幅度持续滚动
+    LaunchedEffect(sliderOffsetPx) {
+        val norm = if (maxSliderPx > 0f) sliderOffsetPx / maxSliderPx else 0f
+        if (abs(norm) < 0.08f) return@LaunchedEffect
+        val step = (-norm * 120f).roundToInt().coerceIn(-180, 180)
+        if (step == 0) return@LaunchedEffect
+        while (true) {
+            session.input(listOf(Input.wheel(0, step)))
+            delay(45L)
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        // 底部居中：左键 + 右键
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPad),
+            horizontalArrangement = Arrangement.spacedBy(if (isTablet) 28.dp else 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(btnSize)
+                    .clip(CircleShape)
+                    .background(if (leftPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
+                    .pointerInput(session) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            leftPressed = true
+                            session.input(listOf(Input.button(Input.LEFT, true)))
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                leftPressed = false
+                                session.input(listOf(Input.button(Input.LEFT, false)))
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                UuMouseGlyph(highlight = 0, Modifier.size(if (isTablet) 28.dp else 25.dp))
+            }
+
+            Box(
+                Modifier
+                    .size(btnSize)
+                    .clip(CircleShape)
+                    .background(if (rightPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
+                    .pointerInput(session) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            rightPressed = true
+                            session.input(listOf(Input.button(Input.RIGHT, true)))
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                rightPressed = false
+                                session.input(listOf(Input.button(Input.RIGHT, false)))
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                UuMouseGlyph(highlight = 1, Modifier.size(if (isTablet) 28.dp else 25.dp))
+            }
+        }
+
+        // 右侧中段：持续滚轮 + 普通上下滚轮滑条
+        Row(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = sideEndPad),
+            horizontalArrangement = Arrangement.spacedBy(if (isTablet) 14.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 持续滚轮按键
+            Box(
+                Modifier
+                    .size(btnSize)
+                    .clip(CircleShape)
+                    .background(if (autoDir != null) UuBlue.copy(alpha = 0.85f) else Color(0x66111827))
+                    .pointerInput(session) {
+                        val threshold = 14.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var dx = 0f
+                            var dy = 0f
+                            var triggered = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val d = change.positionChange()
+                                dx += d.x
+                                dy += d.y
+                                change.consume()
+                                if (!triggered && (abs(dx) >= threshold || abs(dy) >= threshold)) {
+                                    triggered = true
+                                    autoDir = if (abs(dy) >= abs(dx)) {
+                                        if (dy < 0f) AutoScrollDir.UP else AutoScrollDir.DOWN
+                                    } else {
+                                        if (dx < 0f) AutoScrollDir.LEFT else AutoScrollDir.RIGHT
+                                    }
+                                }
+                            }
+                            if (!triggered) {
+                                if (autoDir != null) {
+                                    autoDir = null
+                                } else {
+                                    session.input(listOf(Input.button(Input.MIDDLE, true)))
+                                    session.input(listOf(Input.button(Input.MIDDLE, false)))
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val activeDir = autoDir
+                if (activeDir != null) {
+                    Text(activeDir.arrow, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    UuMouseGlyph(highlight = 2, Modifier.size(if (isTablet) 28.dp else 25.dp))
+                }
+            }
+
+            // 普通上下滚轮滑条（拖多久滚多久）
+            Box(
+                Modifier
+                    .width(if (isTablet) 40.dp else 36.dp)
+                    .height(if (isTablet) 174.dp else 156.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x66111827))
+                    .pointerInput(maxSliderPx) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { sliderOffsetPx = 0f },
+                            onDragCancel = { sliderOffsetPx = 0f },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            sliderOffsetPx = (sliderOffsetPx + dragAmount).coerceIn(-maxSliderPx, maxSliderPx)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .offset { IntOffset(0, sliderOffsetPx.roundToInt()) }
+                        .width(if (isTablet) 32.dp else 28.dp)
+                        .height(if (isTablet) 50.dp else 44.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xE6DCE5EE))
+                        .border(1.dp, Color(0xFF6B7280), RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("▲", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(UuBlue))
+                        Text("▼", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** highlight: 0=左键, 1=右键, 2=滚轮中键 */
+@Composable
+private fun UuMouseGlyph(highlight: Int, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val bodyColor = Color(0xE6DDE5DD)
+        val strokeColor = Color(0xFF1F2937)
+        val accent = Color(0xFF3B82F6)
+        drawRoundRect(
+            color = bodyColor,
+            topLeft = Offset(w * 0.14f, h * 0.06f),
+            size = Size(w * 0.72f, h * 0.88f),
+            cornerRadius = CornerRadius(w * 0.36f, w * 0.36f),
+        )
+        if (highlight == 0) {
+            val leftPath = Path().apply {
+                moveTo(w * 0.5f, h * 0.06f)
+                lineTo(w * 0.5f, h * 0.44f)
+                lineTo(w * 0.14f, h * 0.44f)
+                lineTo(w * 0.14f, h * 0.32f)
+                quadraticTo(w * 0.14f, h * 0.06f, w * 0.5f, h * 0.06f)
+                close()
+            }
+            drawPath(leftPath, color = accent)
+        } else if (highlight == 1) {
+            val rightPath = Path().apply {
+                moveTo(w * 0.5f, h * 0.06f)
+                lineTo(w * 0.5f, h * 0.44f)
+                lineTo(w * 0.86f, h * 0.44f)
+                lineTo(w * 0.86f, h * 0.32f)
+                quadraticTo(w * 0.86f, h * 0.06f, w * 0.5f, h * 0.06f)
+                close()
+            }
+            drawPath(rightPath, color = accent)
+        } else if (highlight == 2) {
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(w * 0.42f, h * 0.18f),
+                size = Size(w * 0.16f, h * 0.24f),
+                cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            )
+        }
+        drawRoundRect(
+            color = strokeColor,
+            topLeft = Offset(w * 0.14f, h * 0.06f),
+            size = Size(w * 0.72f, h * 0.88f),
+            cornerRadius = CornerRadius(w * 0.36f, w * 0.36f),
+            style = Stroke(width = w * 0.06f),
+        )
+        drawLine(strokeColor, Offset(w * 0.5f, h * 0.06f), Offset(w * 0.5f, h * 0.44f), strokeWidth = w * 0.04f)
     }
 }

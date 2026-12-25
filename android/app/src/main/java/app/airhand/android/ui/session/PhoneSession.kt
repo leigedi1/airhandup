@@ -144,9 +144,9 @@ import kotlin.math.roundToInt
 internal enum class UiMode { TRACKPAD, TOUCH }
 
 /** 实际的手势方式："触屏"在对方是手机时是直通，对方能接收多点触摸时每个手指都传过去 */
-private fun gestureMode(m: UiMode, os: OsKind, touch: Boolean) = when {
+private fun gestureMode(m: UiMode, os: OsKind, touch: Boolean, tabletTouch: Boolean = false) = when {
     m == UiMode.TRACKPAD -> Gestures.Mode.TRACKPAD
-    touch -> Gestures.Mode.MULTITOUCH
+    touch || tabletTouch -> Gestures.Mode.MULTITOUCH
     os == OsKind.ANDROID || os == OsKind.IOS -> Gestures.Mode.PASSTHROUGH
     else -> Gestures.Mode.TOUCH
 }
@@ -241,7 +241,7 @@ fun PhoneSession(
             }
         }
     }
-    val gm = gestureMode(mode, os, touch)
+    val gm = gestureMode(mode, os, touch, settings.tabletTouchMode)
     val tipKey = gm.name.lowercase()
     val showTips = !access.viewOnly && phase == RemoteSession.Phase.Live && video != null && tipKey !in settings.tipsSeen
 
@@ -475,6 +475,13 @@ fun PhoneSession(
                         )
                     }
                 }
+                val showMouseOverlay = !access.viewOnly && !covered && editor == null &&
+                    phase == RemoteSession.Phase.Live &&
+                    ((mode == UiMode.TRACKPAD && settings.showMouseButtons) ||
+                        (mode == UiMode.TOUCH && settings.showVirtualMouse))
+                if (showMouseOverlay) {
+                    UuMouseControlsOverlay(session = session, isTablet = isTablet)
+                }
             } else {
                 MenuEdgeLine(
                     atEnd = menuAtEnd,
@@ -524,7 +531,7 @@ fun PhoneSession(
             when (page) {
                 SessionPage.QUICK -> QuickControls(
                     session, name, landscape, mode,
-                    onMode = { mode = it; close() },
+                    onMode = { mode = it },
                     onFit = if (view.zoomed) ({ view.fit(); close() }) else null,
                     onRotate = { close(); onRotate() },
                     onKeyboard = { close(); keyboardOpen.value = true },
@@ -565,7 +572,7 @@ fun PhoneSession(
                 mode = mode,
                 gameOn = gameOn,
                 onGameToggle = { on -> app.games.setDevice(session.deviceId, on = on) },
-                onMode = { mode = it; close() },
+                onMode = { mode = it },
                 onRotate = { close(); onRotate() },
                 onKeyboard = { close(); keyboardOpen.value = true },
                 onShowDesktop = { close(); kb.chord(listOf("MetaLeft", "KeyD")) },

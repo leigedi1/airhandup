@@ -178,6 +178,9 @@ data class Settings(
     /** 共享本机时只允许观看，与作为控制端时的连接偏好无关。 */
     val hostViewOnly: Boolean = false,
     val singleController: Boolean = true,
+    val showMouseButtons: Boolean = true,
+    val tabletTouchMode: Boolean = false,
+    val showVirtualMouse: Boolean = false,
 ) {
     fun quality(effective: Codec = Codec.fromWire(codec) ?: Codec.H264) =
         Quality(fps, kbps, maxShort, adaptive, effective)
@@ -233,6 +236,9 @@ data class Settings(
         .put("preferViewOnly", preferViewOnly)
         .put("hostViewOnly", hostViewOnly)
         .put("singleController", singleController)
+        .put("showMouseButtons", showMouseButtons)
+        .put("tabletTouchMode", tabletTouchMode)
+        .put("showVirtualMouse", showVirtualMouse)
         .put("preferExtension", preferExtension)
 
     companion object {
@@ -301,6 +307,9 @@ data class Settings(
                 preferViewOnly = o.optBoolean("preferViewOnly", d.preferViewOnly),
                 hostViewOnly = o.optBoolean("hostViewOnly", d.hostViewOnly),
                 singleController = o.optBoolean("singleController", d.singleController),
+                showMouseButtons = o.optBoolean("showMouseButtons", d.showMouseButtons),
+                tabletTouchMode = o.optBoolean("tabletTouchMode", d.tabletTouchMode),
+                showVirtualMouse = o.optBoolean("showVirtualMouse", d.showVirtualMouse),
                 preferExtension = o.optBoolean("preferExtension", d.preferExtension),
             )
         }
