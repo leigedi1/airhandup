@@ -181,6 +181,7 @@ data class Settings(
     val showMouseButtons: Boolean = true,
     val tabletTouchMode: Boolean = false,
     val showVirtualMouse: Boolean = false,
+    val mouseButtonScale: Float = 1.0f,
 ) {
     fun quality(effective: Codec = Codec.fromWire(codec) ?: Codec.H264) =
         Quality(fps, kbps, maxShort, adaptive, effective)
@@ -239,6 +240,7 @@ data class Settings(
         .put("showMouseButtons", showMouseButtons)
         .put("tabletTouchMode", tabletTouchMode)
         .put("showVirtualMouse", showVirtualMouse)
+        .put("mouseButtonScale", mouseButtonScale.toDouble())
         .put("preferExtension", preferExtension)
 
     companion object {
@@ -310,6 +312,7 @@ data class Settings(
                 showMouseButtons = o.optBoolean("showMouseButtons", d.showMouseButtons),
                 tabletTouchMode = o.optBoolean("tabletTouchMode", d.tabletTouchMode),
                 showVirtualMouse = o.optBoolean("showVirtualMouse", d.showVirtualMouse),
+                mouseButtonScale = o.optDouble("mouseButtonScale", d.mouseButtonScale.toDouble()).toFloat().coerceIn(0.6f, 1.6f),
                 preferExtension = o.optBoolean("preferExtension", d.preferExtension),
             )
         }

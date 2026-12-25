@@ -480,7 +480,12 @@ fun PhoneSession(
                     ((mode == UiMode.TRACKPAD && settings.showMouseButtons) ||
                         (mode == UiMode.TOUCH && settings.showVirtualMouse))
                 if (showMouseOverlay) {
-                    UuMouseControlsOverlay(session = session, isTablet = isTablet)
+                    UuMouseControlsOverlay(
+                        session = session,
+                        view = view,
+                        isTablet = isTablet,
+                        scale = settings.mouseButtonScale,
+                    )
                 }
             } else {
                 MenuEdgeLine(

@@ -187,6 +187,19 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         }
     }, timers, gameGeo, touchSlop)
 
+    fun dragCursorBy(dx: Float, dy: Float) {
+        val w = content.width().coerceAtLeast(1f)
+        val h = content.height().coerceAtLeast(1f)
+        if (gestures.relative) {
+            val (rw, rh) = remoteSize ?: (videoW to videoH)
+            sendDelta(dx / w * rw, dy / h * rh)
+        } else {
+            gestures.setCursor(gestures.cursorX + dx / w, gestures.cursorY + dy / h)
+            overlay.invalidate()
+            host.onInput(listOf(Input.move(gestures.cursorX, gestures.cursorY)), false)
+        }
+    }
+
     private var gameMouse = false
 
     /** 转视角的灵敏度（方案里的） */

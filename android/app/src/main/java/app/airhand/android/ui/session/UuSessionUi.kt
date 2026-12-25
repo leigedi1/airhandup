@@ -422,6 +422,14 @@ internal fun UuSessionMenu(
                                         }
                                     }
                                     HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
+                                    UuButtonSizeRow(
+                                        scale = settings.mouseButtonScale,
+                                        onScale = { v ->
+                                            val clamped = (v * 10f).roundToInt() / 10f
+                                            app.updateSettings { it.copy(mouseButtonScale = clamped.coerceIn(0.6f, 1.6f)) }
+                                        },
+                                    )
+                                    HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
                                     Row(
                                         Modifier.padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -826,15 +834,67 @@ private enum class AutoScrollDir(val dx: Int, val dy: Int, val arrow: String) {
     RIGHT(-60, 0, "→"),
 }
 
-/** 固定位置鼠标快捷按键：底部居中左/右键 + 右侧中段持续滚轮/上下滚轮条（适配手机与平板） */
+@Composable
+private fun UuButtonSizeRow(scale: Float, onScale: (Float) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("按键大小", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF374151))
+                    .clickable(enabled = scale > 0.61f) { onScale(scale - 0.1f) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("−", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                "${(scale * 100).roundToInt()}%",
+                color = Color(0xFFE5E7EB),
+                fontSize = 12.5.sp,
+                modifier = Modifier.width(42.dp),
+                textAlign = TextAlign.Center,
+            )
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF374151))
+                    .clickable(enabled = scale < 1.59f) { onScale(scale + 0.1f) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** 固定位置鼠标快捷按键：底部居中左/右键（支持按住拖拽选中）+ 右侧中段持续滚轮/上下滚轮条（适配手机与平板） */
 @Composable
 internal fun UuMouseControlsOverlay(
     session: RemoteSession,
+    view: RemoteView,
     isTablet: Boolean,
+    scale: Float = 1.0f,
 ) {
-    val btnSize = if (isTablet) 60.dp else 54.dp
+    val s = scale.coerceIn(0.6f, 1.6f)
+    val btnSize = (if (isTablet) 60.dp else 54.dp) * s
+    val glyphSize = (if (isTablet) 28.dp else 25.dp) * s
     val sideEndPad = if (isTablet) 24.dp else 74.dp
     val bottomPad = if (isTablet) 36.dp else 26.dp
+    val trackW = (if (isTablet) 40.dp else 36.dp) * s
+    val trackH = (if (isTablet) 174.dp else 156.dp) * s
+    val thumbW = (if (isTablet) 32.dp else 28.dp) * s
+    val thumbH = (if (isTablet) 50.dp else 44.dp) * s
 
     var autoDir by remember { mutableStateOf<AutoScrollDir?>(null) }
     var leftPressed by remember { mutableStateOf(false) }
@@ -842,7 +902,7 @@ internal fun UuMouseControlsOverlay(
     var sliderOffsetPx by remember { mutableFloatStateOf(0f) }
 
     val density = LocalDensity.current
-    val maxSliderPx = with(density) { (if (isTablet) 56.dp else 48.dp).toPx() }
+    val maxSliderPx = with(density) { ((if (isTablet) 56.dp else 48.dp) * s).toPx() }
 
     // 持续滚轮：激活后按固定间隔持续发送滚轮事件
     LaunchedEffect(autoDir) {
@@ -865,163 +925,232 @@ internal fun UuMouseControlsOverlay(
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
-        // 底部居中：左键 + 右键
-        Row(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottomPad),
-            horizontalArrangement = Arrangement.spacedBy(if (isTablet) 28.dp else 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Box(Modifier.fillMaxSize()) {
+        // 按住左/右键时，允许用另一根手指在画面任意位置拖动鼠标指针（实现框选/拖选文本）
+        if (leftPressed || rightPressed) {
             Box(
                 Modifier
-                    .size(btnSize)
-                    .clip(CircleShape)
-                    .background(if (leftPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
-                    .pointerInput(session) {
+                    .fillMaxSize()
+                    .pointerInput(view) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
-                            leftPressed = true
-                            session.input(listOf(Input.button(Input.LEFT, true)))
-                            try {
-                                do {
-                                    val event = awaitPointerEvent()
-                                } while (event.changes.any { it.pressed })
-                            } finally {
-                                leftPressed = false
-                                session.input(listOf(Input.button(Input.LEFT, false)))
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                UuMouseGlyph(highlight = 0, Modifier.size(if (isTablet) 28.dp else 25.dp))
-            }
-
-            Box(
-                Modifier
-                    .size(btnSize)
-                    .clip(CircleShape)
-                    .background(if (rightPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
-                    .pointerInput(session) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            rightPressed = true
-                            session.input(listOf(Input.button(Input.RIGHT, true)))
-                            try {
-                                do {
-                                    val event = awaitPointerEvent()
-                                } while (event.changes.any { it.pressed })
-                            } finally {
-                                rightPressed = false
-                                session.input(listOf(Input.button(Input.RIGHT, false)))
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                UuMouseGlyph(highlight = 1, Modifier.size(if (isTablet) 28.dp else 25.dp))
-            }
-        }
-
-        // 右侧中段：持续滚轮 + 普通上下滚轮滑条
-        Row(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = sideEndPad),
-            horizontalArrangement = Arrangement.spacedBy(if (isTablet) 14.dp else 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 持续滚轮按键
-            Box(
-                Modifier
-                    .size(btnSize)
-                    .clip(CircleShape)
-                    .background(if (autoDir != null) UuBlue.copy(alpha = 0.85f) else Color(0x66111827))
-                    .pointerInput(session) {
-                        val threshold = 14.dp.toPx()
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var dx = 0f
-                            var dy = 0f
-                            var triggered = false
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                val d = change.positionChange()
-                                dx += d.x
-                                dy += d.y
-                                change.consume()
-                                if (!triggered && (abs(dx) >= threshold || abs(dy) >= threshold)) {
-                                    triggered = true
-                                    autoDir = if (abs(dy) >= abs(dx)) {
-                                        if (dy < 0f) AutoScrollDir.UP else AutoScrollDir.DOWN
-                                    } else {
-                                        if (dx < 0f) AutoScrollDir.LEFT else AutoScrollDir.RIGHT
+                                var moved = false
+                                for (c in event.changes) {
+                                    if (c.pressed) {
+                                        val d = c.positionChange()
+                                        if (d != Offset.Zero) {
+                                            view.dragCursorBy(d.x, d.y)
+                                            c.consume()
+                                            moved = true
+                                        }
                                     }
                                 }
-                            }
-                            if (!triggered) {
-                                if (autoDir != null) {
-                                    autoDir = null
-                                } else {
-                                    session.input(listOf(Input.button(Input.MIDDLE, true)))
-                                    session.input(listOf(Input.button(Input.MIDDLE, false)))
-                                }
+                                if (event.changes.none { it.pressed }) break
+                                if (!moved) continue
                             }
                         }
                     },
-                contentAlignment = Alignment.Center,
-            ) {
-                val activeDir = autoDir
-                if (activeDir != null) {
-                    Text(activeDir.arrow, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                } else {
-                    UuMouseGlyph(highlight = 2, Modifier.size(if (isTablet) 28.dp else 25.dp))
-                }
-            }
+            )
+        }
 
-            // 普通上下滚轮滑条（拖多久滚多久）
-            Box(
+        Box(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            // 底部居中：左键 + 右键（支持单手按住拖动或双手配合拖动选中）
+            Row(
                 Modifier
-                    .width(if (isTablet) 40.dp else 36.dp)
-                    .height(if (isTablet) 174.dp else 156.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x66111827))
-                    .pointerInput(maxSliderPx) {
-                        detectVerticalDragGestures(
-                            onDragEnd = { sliderOffsetPx = 0f },
-                            onDragCancel = { sliderOffsetPx = 0f },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            sliderOffsetPx = (sliderOffsetPx + dragAmount).coerceIn(-maxSliderPx, maxSliderPx)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomPad),
+                horizontalArrangement = Arrangement.spacedBy((if (isTablet) 28.dp else 22.dp) * s),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
-                        .offset { IntOffset(0, sliderOffsetPx.roundToInt()) }
-                        .width(if (isTablet) 32.dp else 28.dp)
-                        .height(if (isTablet) 50.dp else 44.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xE6DCE5EE))
-                        .border(1.dp, Color(0xFF6B7280), RoundedCornerShape(9.dp)),
+                        .size(btnSize)
+                        .clip(CircleShape)
+                        .background(if (leftPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
+                        .pointerInput(session, view) {
+                            val dragSlop = 6.dp.toPx()
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                leftPressed = true
+                                session.input(listOf(Input.button(Input.LEFT, true)))
+                                var dist = 0f
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val self = event.changes.firstOrNull { it.id == down.id }
+                                        if (self == null || !self.pressed) break
+                                        val d = self.positionChange()
+                                        dist += abs(d.x) + abs(d.y)
+                                        if (dist > dragSlop && d != Offset.Zero) {
+                                            view.dragCursorBy(d.x, d.y)
+                                        }
+                                        self.consume()
+                                        for (other in event.changes) {
+                                            if (other.id != down.id && other.pressed) {
+                                                val od = other.positionChange()
+                                                if (od != Offset.Zero) {
+                                                    view.dragCursorBy(od.x, od.y)
+                                                    other.consume()
+                                                }
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    leftPressed = false
+                                    session.input(listOf(Input.button(Input.LEFT, false)))
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    UuMouseGlyph(highlight = 0, Modifier.size(glyphSize))
+                }
+
+                Box(
+                    Modifier
+                        .size(btnSize)
+                        .clip(CircleShape)
+                        .background(if (rightPressed) UuBlue.copy(alpha = 0.72f) else Color(0x66111827))
+                        .pointerInput(session, view) {
+                            val dragSlop = 6.dp.toPx()
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                rightPressed = true
+                                session.input(listOf(Input.button(Input.RIGHT, true)))
+                                var dist = 0f
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val self = event.changes.firstOrNull { it.id == down.id }
+                                        if (self == null || !self.pressed) break
+                                        val d = self.positionChange()
+                                        dist += abs(d.x) + abs(d.y)
+                                        if (dist > dragSlop && d != Offset.Zero) {
+                                            view.dragCursorBy(d.x, d.y)
+                                        }
+                                        self.consume()
+                                        for (other in event.changes) {
+                                            if (other.id != down.id && other.pressed) {
+                                                val od = other.positionChange()
+                                                if (od != Offset.Zero) {
+                                                    view.dragCursorBy(od.x, od.y)
+                                                    other.consume()
+                                                }
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    rightPressed = false
+                                    session.input(listOf(Input.button(Input.RIGHT, false)))
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UuMouseGlyph(highlight = 1, Modifier.size(glyphSize))
+                }
+            }
+
+            // 右侧中段：持续滚轮 + 普通上下滚轮滑条
+            Row(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = sideEndPad),
+                horizontalArrangement = Arrangement.spacedBy((if (isTablet) 14.dp else 12.dp) * s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 持续滚轮按键
+                Box(
+                    Modifier
+                        .size(btnSize)
+                        .clip(CircleShape)
+                        .background(if (autoDir != null) UuBlue.copy(alpha = 0.85f) else Color(0x66111827))
+                        .pointerInput(session) {
+                            val threshold = 14.dp.toPx()
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var dx = 0f
+                                var dy = 0f
+                                var triggered = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val d = change.positionChange()
+                                    dx += d.x
+                                    dy += d.y
+                                    change.consume()
+                                    if (!triggered && (abs(dx) >= threshold || abs(dy) >= threshold)) {
+                                        triggered = true
+                                        autoDir = if (abs(dy) >= abs(dx)) {
+                                            if (dy < 0f) AutoScrollDir.UP else AutoScrollDir.DOWN
+                                        } else {
+                                            if (dx < 0f) AutoScrollDir.LEFT else AutoScrollDir.RIGHT
+                                        }
+                                    }
+                                }
+                                if (!triggered) {
+                                    if (autoDir != null) {
+                                        autoDir = null
+                                    } else {
+                                        session.input(listOf(Input.button(Input.MIDDLE, true)))
+                                        session.input(listOf(Input.button(Input.MIDDLE, false)))
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val activeDir = autoDir
+                    if (activeDir != null) {
+                        Text(activeDir.arrow, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        UuMouseGlyph(highlight = 2, Modifier.size(glyphSize))
+                    }
+                }
+
+                // 普通上下滚轮滑条（拖多久滚多久）
+                Box(
+                    Modifier
+                        .width(trackW)
+                        .height(trackH)
+                        .clip(RoundedCornerShape(12.dp * s))
+                        .background(Color(0x66111827))
+                        .pointerInput(maxSliderPx) {
+                            detectVerticalDragGestures(
+                                onDragEnd = { sliderOffsetPx = 0f },
+                                onDragCancel = { sliderOffsetPx = 0f },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                sliderOffsetPx = (sliderOffsetPx + dragAmount).coerceIn(-maxSliderPx, maxSliderPx)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .offset { IntOffset(0, sliderOffsetPx.roundToInt()) }
+                            .width(thumbW)
+                            .height(thumbH)
+                            .clip(RoundedCornerShape(9.dp * s))
+                            .background(Color(0xE6DCE5EE))
+                            .border(1.dp, Color(0xFF6B7280), RoundedCornerShape(9.dp * s)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("▲", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(UuBlue))
-                        Text("▼", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("▲", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(UuBlue))
+                            Text("▼", color = UuBlue, fontSize = 8.sp, lineHeight = 8.sp)
+                        }
                     }
                 }
             }
