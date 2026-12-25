@@ -117,12 +117,14 @@ import app.airhand.android.ui.ChoiceDialog
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.Messages
+import app.airhand.android.ui.FORK_URL
 import app.airhand.android.ui.PROJECT_URL
 import app.airhand.android.ui.QualityControls
 import app.airhand.android.ui.SectionTitle
 import app.airhand.android.ui.UpdateProxyDialog
 import app.airhand.android.ui.languageName
 import app.airhand.android.ui.openProjectPage
+import app.airhand.android.ui.openUrl
 import app.airhand.android.ui.rememberAppLanguage
 import app.airhand.android.ui.session.Gestures
 import app.airhand.android.ui.snapPercent
@@ -262,7 +264,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         }
                     }
                     Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("~ $ echo Airhand\nAirhand\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
+                        Text("~ $ echo Airhandup\nAirhandup\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
                             lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
                     }
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
@@ -352,6 +354,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     SectionTitle(stringResource(R.string.settings_about))
                     Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion()))
                     Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
+                    Item(Icons.Outlined.Link, "GitHub (Airhandup)", FORK_URL) { openUrl(ctx, FORK_URL) }
                     if (app.updater.enabled) {
                         UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
                             app.updateSettings { it.copy(checkUpdates = v) }
@@ -528,14 +531,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
             onDismiss = { dialog = null },
             onCopy = { text ->
                 dialog = null
-                app.clipboard.write(text, "Airhand crash log")
+                app.clipboard.write(text, "Airhandup crash log")
                 scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
             },
             onShare = { text ->
                 dialog = null
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Airhand crash log")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Airhandup crash log")
                     .putExtra(Intent.EXTRA_TEXT, text)
                 runCatching { ctx.startActivity(Intent.createChooser(send, null)) }
             },

@@ -209,7 +209,7 @@ function HomeTitleBar({ sessions }: { sessions: Session[] }) {
           onClick={store.goHome}
         >
           <Logo size={20} />
-          <span className="uu-brand-name">Airhand</span>
+          <span className="uu-brand-name">Airhandup</span>
         </button>
 
         {grid && (

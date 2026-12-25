@@ -167,7 +167,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
 
   return (
     <div className="uu-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="uu-modal uu-auth-card" role="dialog" aria-modal="true" aria-label="登录 Airhand">
+      <div className="uu-modal uu-auth-card" role="dialog" aria-modal="true" aria-label="登录 Airhandup">
         <button type="button" className="uu-auth-close" aria-label="关闭" onClick={close}>
           <IconClose size={16} />
         </button>
@@ -175,7 +175,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
         <div className="uu-auth-brand">
           <Logo size={28} />
           <div className="uu-auth-heading">
-            {tab === "login" ? "登录 Airhand" : tab === "register" ? "创建账户" : "找回密码"}
+            {tab === "login" ? "登录 Airhandup" : tab === "register" ? "创建账户" : "找回密码"}
           </div>
           <div className="uu-auth-sub">登录后自动同步你的全部设备</div>
         </div>

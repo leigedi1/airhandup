@@ -15,6 +15,8 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -1676,6 +1678,7 @@ private fun KeysBar(
                         Key("↑", compact) { kb.press("ArrowUp") }
                         Key("↓", compact) { kb.press("ArrowDown") }
                         Key("→", compact) { kb.press("ArrowRight") }
+                        Key("Del", compact) { kb.press("Delete") }
                         Key("Home", compact) { kb.press("Home") }
                         Key("End", compact) { kb.press("End") }
                         Key("PgUp", compact) { kb.press("PageUp") }
@@ -1683,7 +1686,19 @@ private fun KeysBar(
                         for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
                     }
                     if (onShortcuts != null) {
-                        Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(if (compact) 20.dp else 24.dp)
+                                .background(Color(0x38FFFFFF)),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        ShortcutToggleKey(
+                            label = stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts),
+                            active = shortcuts,
+                            compact = compact,
+                            onClick = onShortcuts,
+                        )
                     }
                     IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
                         Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
@@ -1705,6 +1720,42 @@ private fun KeysBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ShortcutToggleKey(
+    label: String,
+    active: Boolean,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val bg = Brush.verticalGradient(
+        if (active) {
+            listOf(Color(0xFF22C55E), Color(0xFF15803D))
+        } else {
+            listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))
+        },
+    )
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp, vertical = if (compact) 3.dp else 4.dp)
+            .shadow(elevation = 4.dp, shape = shape)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, Color(0x77FFFFFF), shape)
+            .height(if (compact) 28.dp else 32.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = if (compact) 12.sp else 13.sp,
+        )
     }
 }
 

@@ -95,7 +95,7 @@ fun AccountDialog(
             Text(
                 when {
                     user != null -> user.username
-                    tab == 0 -> "登录 Airhand"
+                    tab == 0 -> "登录 Airhandup"
                     tab == 1 -> "创建账户"
                     else -> "找回密码"
                 },

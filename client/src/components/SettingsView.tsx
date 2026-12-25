@@ -1547,6 +1547,7 @@ function UpdateButton({ u }: { u: UpdateStatus }) {
 // ───────────────────────── 关于 ─────────────────────────
 
 const PROJECT_URL = "https://github.com/sqlpxc/airhand";
+const FORK_URL = "https://github.com/leigedi1/airhand";
 
 function AboutPage() {
   const t = useT();
@@ -1559,7 +1560,7 @@ function AboutPage() {
       <div className="about-head">
         <Logo size={52} />
         <div>
-          <div className="about-name">Airhand</div>
+          <div className="about-name">Airhandup</div>
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
@@ -1575,6 +1576,16 @@ function AboutPage() {
           }
         >
           <CopyButton text={PROJECT_URL} />
+        </Row>
+        <Row
+          title="GitHub (Airhandup)"
+          desc={
+            <a className="text-btn" href={FORK_URL} target="_blank" rel="noopener noreferrer">
+              {FORK_URL}
+            </a>
+          }
+        >
+          <CopyButton text={FORK_URL} />
         </Row>
       </Group>
 

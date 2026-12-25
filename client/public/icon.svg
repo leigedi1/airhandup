@@ -2,12 +2,12 @@
   <!-- Airhand 图标：渐变圆角方块 + 远程光标 + "空中"信号波 -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7B5CFF"/>
-      <stop offset="0.52" stop-color="#4C7DFF"/>
-      <stop offset="1" stop-color="#12D3EE"/>
+      <stop offset="0" stop-color="#2F3440"/>
+      <stop offset="0.52" stop-color="#181B22"/>
+      <stop offset="1" stop-color="#090B0E"/>
     </linearGradient>
     <radialGradient id="glow" cx="0.22" cy="0.12" r="0.9">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
       <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="cursor" x1="0" y1="0" x2="0.6" y2="1">
@@ -15,7 +15,7 @@
       <stop offset="1" stop-color="#E4EEFF"/>
     </linearGradient>
     <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#160F5C" flood-opacity="0.38"/>
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/>
     </filter>
   </defs>
 

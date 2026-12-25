@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,15 +87,18 @@ import app.airhand.android.ui.theme.Mono
 import kotlin.math.roundToInt
 
 internal const val PROJECT_URL = "https://github.com/sqlpxc/airhand"
+internal const val FORK_URL = "https://github.com/leigedi1/airhand"
 
-internal fun openProjectPage(context: Context) {
+internal fun openUrl(context: Context, url: String) {
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }.onFailure {
         // 有些电视没有安装浏览器。
         Toast.makeText(context, R.string.open_link_failed, Toast.LENGTH_SHORT).show()
     }
 }
+
+internal fun openProjectPage(context: Context) = openUrl(context, PROJECT_URL)
 
 /** 连接与会话都看屏幕而不是分屏窗口。Display.Mode 按自然方向报告物理像素。 */
 @Composable
@@ -111,14 +115,18 @@ internal fun screenResolution(): ExtensionResolution {
     }
 }
 
-/** 应用标志：渐变圆角方块 + 光标 */
+/** 应用标志：黑色渐变圆角方块 + 光标 */
 @Composable
 fun Logo(size: Dp = 36.dp) {
     Box(
         Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.24f))
-            .background(Brand.gradient),
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF2F3440), Color(0xFF181B22), Color(0xFF090B0E)),
+                ),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(size * 1.5f))
