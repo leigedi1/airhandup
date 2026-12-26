@@ -3,18 +3,25 @@ package app.airhand.android.ui.phone
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import app.airhand.android.ui.LocalNavigationHeight
 import app.airhand.android.ui.glassPill
+import app.airhand.android.ui.glassSource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.outlined.Mic
 import android.speech.RecognizerIntent
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Close
@@ -38,6 +45,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -100,6 +109,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -178,6 +188,7 @@ private fun SettingsGroup.searchText(ctx: android.content.Context) = buildString
     labels.forEach { append(' ').append(ctx.getString(it)) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsTab(
     modifier: Modifier,
@@ -526,57 +537,81 @@ internal fun SettingsTab(
             }
         }
     }
-    Column(modifier) {
-        TextField(
-            value = search,
-            onValueChange = { search = it },
-            placeholder = { Text(stringResource(R.string.settings_search)) },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = if (search.isEmpty()) {
-                {
-                    IconButton(onClick = {
-                        val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        try {
-                            voice.launch(intent)
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_missing)) }
-                        } catch (_: SecurityException) {
-                            scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_denied)) }
-                        }
-                    }) { Icon(Icons.Outlined.Mic, stringResource(R.string.voice_search)) }
-                }
+    val density = LocalDensity.current
+    val navigationHeight = LocalNavigationHeight.current
+    val showTabs = query.isBlank() && !WindowInsets.isImeVisible
+    var searchHeight by remember { mutableStateOf(72.dp) }
+    var tabsHeight by remember { mutableStateOf(54.dp) }
+    val listPadding = PaddingValues(
+        top = searchHeight,
+        bottom = navigationHeight + (if (showTabs) tabsHeight else 0.dp) + 14.dp,
+    )
+    Box(modifier) {
+        Box(Modifier.fillMaxSize().glassSource()) {
+            if (query.isNotBlank()) {
+                // 只缓存检索文本，开关和对话框仍使用当前状态。
+                val index = remember(LocalConfiguration.current, app.updater.enabled) { groups.map { it.searchText(ctx) } }
+                val terms = query.split(' ')
+                val matches = groups.filterIndexed { i, _ -> terms.all { index[i].contains(it, ignoreCase = true) } }
+                SettingsList(matches, listPadding, query)
             } else {
-                { IconButton(onClick = ::clearSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.clear)) } }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).glassPill(),
-            shape = RoundedCornerShape(50),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-        )
-        if (query.isNotBlank()) {
-            // 只缓存检索文本，开关和对话框仍使用当前状态。
-            val index = remember(LocalConfiguration.current, app.updater.enabled) { groups.map { it.searchText(ctx) } }
-            val terms = query.split(' ')
-            val matches = groups.filterIndexed { i, _ -> terms.all { index[i].contains(it, ignoreCase = true) } }
-            SettingsList(matches, query)
-        } else {
-            HorizontalPager(
-                state = pager, modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-            ) { index ->
-                SettingsList(groups.filter { it.page == pages[index] })
+                HorizontalPager(
+                    state = pager, modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.Top,
+                ) { index ->
+                    SettingsList(groups.filter { it.page == pages[index] }, listPadding)
+                }
             }
-            SettingsTabs(pages[pager.currentPage]) { target ->
-                focus.clearFocus()
-                scope.launch { pager.animateScrollToPage(target.ordinal) }
+        }
+        Box(
+            Modifier.align(Alignment.TopCenter)
+                .onSizeChanged { searchHeight = with(density) { it.height.toDp() } }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            TextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text(stringResource(R.string.settings_search)) },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                trailingIcon = if (search.isEmpty()) {
+                    {
+                        IconButton(onClick = {
+                            val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            try {
+                                voice.launch(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_missing)) }
+                            } catch (_: SecurityException) {
+                                scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_denied)) }
+                            }
+                        }) { Icon(Icons.Outlined.Mic, stringResource(R.string.voice_search)) }
+                    }
+                } else {
+                    { IconButton(onClick = ::clearSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.clear)) } }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().glassPill(),
+                shape = RoundedCornerShape(50),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+        }
+        if (showTabs) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = navigationHeight)
+                    .onSizeChanged { tabsHeight = with(density) { it.height.toDp() } },
+            ) {
+                SettingsTabs(pages[pager.currentPage]) { target ->
+                    focus.clearFocus()
+                    scope.launch { pager.animateScrollToPage(target.ordinal) }
+                }
             }
         }
     }
@@ -772,14 +807,18 @@ internal fun SettingsTab(
 }
 
 @Composable
-private fun SettingsList(groups: List<SettingsGroup>, query: String = "") {
+private fun SettingsList(
+    groups: List<SettingsGroup>,
+    contentPadding: PaddingValues,
+    query: String = "",
+) {
     val searching = query.isNotEmpty()
     val scroll = rememberLazyListState()
     if (searching) LaunchedEffect(query) { scroll.scrollToItem(0) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = scroll,
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = contentPadding,
     ) {
         if (groups.isEmpty()) item {
             Text(
@@ -807,28 +846,25 @@ private fun SettingsList(groups: List<SettingsGroup>, query: String = "") {
 @Composable
 private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(26.dp),
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Row(Modifier.padding(4.dp)) {
-            SettingsCategory.entries.forEach { page ->
-                val selected = category == page
-                Surface(
-                    selected = selected, onClick = { onCategory(page) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    color = if (selected) colors.primary else Color.Transparent,
-                    contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                ) {
-                    androidx.compose.foundation.layout.Box(
-                        Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center,
-                    ) {
-                        Text(stringResource(page.label), style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+        SettingsCategory.entries.forEach { page ->
+            val selected = category == page
+            Box(
+                Modifier.weight(1f).glassPill(selected)
+                    .selectable(selected, role = Role.Tab, onClick = { onCategory(page) })
+                    .heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(page.label),
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

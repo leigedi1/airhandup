@@ -267,6 +267,24 @@ class ProtocolTest {
     }
 
     @Test
+    fun windowsExtensionPresetsOfferCommonModesAndKeepNativeResolution() {
+        val phone = ExtensionResolution(1260, 2800)
+        val portrait = phone.windowsPresets()
+        assertEquals(
+            listOf(
+                ExtensionResolution(1080, 1920, follow = true),
+                ExtensionResolution(720, 1280, follow = true),
+                phone.copy(follow = true),
+            ),
+            portrait,
+        )
+        assertEquals(portrait.map { it.oriented(true) }, phone.oriented(true).windowsPresets())
+        assertEquals(2, ExtensionResolution(1080, 1920).windowsPresets().size)
+        assertEquals(ExtensionResolution(1280, 720, follow = true), ExtensionResolution(1600, 900).windowsPresets().first())
+        assertTrue(ExtensionResolution(0, 0).windowsPresets().all { it.valid })
+    }
+
+    @Test
     fun extensionPresetsUseBothOrientationsAndKeepAspectRatio() {
         val phone = ExtensionResolution(1080, 2400)
         val wide = ExtensionResolution(2400, 1080)

@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -379,7 +380,7 @@ internal fun UuSessionMenu(
                                         ) {
                                             Icon(Icons.Outlined.VisibilityOff, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
-                                            Text(androidx.compose.ui.res.stringResource(R.string.hide_system_pointer), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Text(stringResource(R.string.hide_system_pointer), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                                             Switch(
                                                 checked = settings.hideSystemPointer,
                                                 onCheckedChange = { off -> app.updateSettings { it.copy(hideSystemPointer = off) } },
@@ -811,7 +812,7 @@ private fun UuDisplaySubPage(session: RemoteSession) {
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("重力感应自动旋转", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.auto_rotate), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                     Switch(
                         checked = settings.autoRotate,
                         onCheckedChange = { on -> app.updateSettings { it.copy(autoRotate = on) } },

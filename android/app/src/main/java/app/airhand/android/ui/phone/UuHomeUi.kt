@@ -69,6 +69,7 @@ import app.airhand.android.controller.RemoteSession.Mode
 import app.airhand.android.core.Code
 import app.airhand.android.core.OsKind
 import app.airhand.android.data.SavedDevice
+import app.airhand.android.ui.LocalNavigationHeight
 
 @Composable
 internal fun UuSectionHeader(
@@ -238,7 +239,7 @@ internal fun UuDeviceDetailScreen(
             .widthIn(max = if (isTablet) 780.dp else 1000.dp)
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp),
+            .padding(bottom = LocalNavigationHeight.current + 16.dp),
     ) {
         // 顶栏：< ● 在线 设备名 ⋮
         Row(

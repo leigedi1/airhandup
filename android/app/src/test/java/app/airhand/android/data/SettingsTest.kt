@@ -123,13 +123,13 @@ class SettingsTest {
     fun displayAndInteractionPreferences() {
         val def = Settings()
         assertFalse(def.showStats)
-        assertTrue(def.autoRotate)
+        assertFalse(def.autoRotate)
         assertFalse(def.doubleTapKeyboard)
         val parsedEmpty = Settings.parse(JSONObject())
         assertFalse(parsedEmpty.showStats)
-        assertTrue(parsedEmpty.autoRotate)
+        assertFalse(parsedEmpty.autoRotate)
         assertFalse(parsedEmpty.doubleTapKeyboard)
-        val custom = Settings(showStats = true, autoRotate = false, doubleTapKeyboard = true)
+        val custom = Settings(showStats = true, autoRotate = true, doubleTapKeyboard = true)
         assertEquals(custom, Settings.parse(custom.toJson()))
     }
 }

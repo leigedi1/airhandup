@@ -128,7 +128,7 @@ data class Settings(
     /** 远程画面上方显示状态信息（走的路、编码格式、帧率、分辨率、码率、解码器、解码耗时、延迟、抖动、卡顿帧） */
     val showStats: Boolean = false,
     /** 手机上的远程画面跟着手机的方向（重力感应）横 / 竖；关掉时跟着对方的画面走。菜单里都可以手动换 */
-    val autoRotate: Boolean = true,
+    val autoRotate: Boolean = false,
     /** 双击侧边线直接呼出或收起虚拟键盘（单击仍打开菜单） */
     val doubleTapKeyboard: Boolean = false,
     /** 远程控制菜单风格：UU 风格 / 原版侧栏 */

@@ -503,6 +503,7 @@
     <string name="extension_local">Match this screen</string>
     <string name="extension_custom">Custom</string>
     <string name="extension_presets">Choose a resolution preset</string>
+    <string name="extension_compatible">Compatible</string>
     <string name="extension_native">Native</string>
     <string name="extension_follow">Auto-rotate</string>
     <string name="extension_landscape">Landscape</string>
@@ -521,7 +522,7 @@
     <string name="extension_off">Use this device as an extra monitor without changing what you see on the computer</string>
     <string name="extension_starting">Adding a display. The picture will switch automatically</string>
     <string name="extension_privacy">Turn off privacy mode and reconnect to extend the display.</string>
-    <string name="extension_failed">Could not extend at this resolution. Check that the main display is on and other second display sessions use the same resolution, then reconnect.</string>
+    <string name="extension_failed">The second display did not start. Make sure the main screen is on and try another resolution. If another device is using the second display, match its resolution.</string>
     <string name="problem_extension_unavailable">Use a Mac or a Windows host with Airhandup and the virtual display driver installed for all users. Update Airhandup on both devices.</string>
     <string name="menu_fit">Fit screen</string>
     <string name="menu_fit_desc">Reset zoomed view to fit the screen</string>

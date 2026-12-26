@@ -643,8 +643,8 @@ pub(super) fn extend(layout: ExtensionLayout) -> Result<()> {
     apply_extension(&c)
 }
 
-/// Windows 可能已经按上一次记住的位置扩展了桌面。此时只移动独立的虚拟源，
-/// 不重选路径、刷新率或分辨率。旋转后也按新的宽高重新贴边。
+/// Windows 可能沿用旧模式，也可能在热插拔时把刚设好的分辨率改回去。
+/// 尺寸正确时只移动虚拟源。否则用当前活动路径同时修正尺寸和位置。
 fn move_extension(
     cfg: &mut Config,
     displays: &mut Displays,
@@ -652,10 +652,13 @@ fn move_extension(
 ) -> Result<bool> {
     let vd = extension_path(cfg, displays).context("no independent extended display")?;
     let mode = source_mode(cfg, vd).context("missing extension mode")?;
-    ensure!(
-        (mode.width, mode.height) == (layout.size.width, layout.size.height),
-        "waiting for the requested extension size"
-    );
+    if (mode.width, mode.height) != (layout.size.width, layout.size.height) {
+        // ChangeDisplaySettingsExW 失败时不能只等尺寸自己变化。仅允许重设
+        // 唯一、独立、非主屏的 Airhand 输出，不触碰镜像或多块虚拟屏布局。
+        independent_source_in(cfg, displays)?;
+        *cfg = extended_config(cfg, displays, layout)?;
+        return Ok(true);
+    }
     let local = cfg
         .paths
         .iter()
@@ -679,7 +682,7 @@ pub(super) fn position_extension(layout: ExtensionLayout) -> Result<()> {
         let mut actual = query(QDC_ONLY_ACTIVE_PATHS)?;
         ensure!(
             !move_extension(&mut actual, &mut Displays::new(), layout)?,
-            "Windows did not apply the requested extension position"
+            "Windows did not apply the requested extension size and position"
         );
     }
     Ok(())
@@ -1149,6 +1152,31 @@ mod tests {
             assert_eq!(target(p), (0, i as u32 + 1));
             let m = source_mode(&next, p).unwrap();
             assert_eq!((m.position.x, m.position.y), (x, y));
+        }
+        // Windows 恢复了旧的横屏尺寸。即使位置相同也应重新提交模式，
+        // 而且原来两个本机输出仍使用原来的源和尺寸。
+        let portrait = ExtensionLayout {
+            size: ExtensionResolution {
+                width: 1260,
+                height: 2800,
+            },
+            ..layout
+        };
+        let mut stale = extended_config(&cfg, &mut displays, layout).unwrap();
+        let idx = source_mode_idx(&stale.paths[2]) as usize;
+        stale.modes[idx].Anonymous.sourceMode.width = 1920;
+        stale.modes[idx].Anonymous.sourceMode.height = 1080;
+        assert!(move_extension(&mut stale, &mut displays, portrait).unwrap());
+        assert!(!move_extension(&mut stale, &mut displays, portrait).unwrap());
+        let vd = extension_path(&stale, &mut displays).unwrap();
+        let fixed = source_mode(&stale, vd).unwrap();
+        assert_eq!((fixed.width, fixed.height), (1260, 2800));
+        assert_eq!((fixed.position.x, fixed.position.y), (3200, -100));
+        for (i, p) in stale.paths[..2].iter().enumerate() {
+            assert_eq!(source(p), source(&cfg.paths[i]));
+            assert_eq!(target(p), target(&cfg.paths[i]));
+            let local = source_mode(&stale, p).unwrap();
+            assert_eq!((local.width, local.height), (1600, 900));
         }
         for (position, expected) in [
             (ExtensionPosition::Left, (-1080, 0)),

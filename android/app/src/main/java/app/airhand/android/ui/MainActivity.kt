@@ -4,13 +4,14 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
@@ -86,6 +88,7 @@ class MainActivity : AirhandActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     val app = AirhandApp.instance
@@ -154,21 +157,38 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { FloatingNavigation(tab, host.running, onTab) },
-    ) { padding ->
-        val m = Modifier.padding(padding)
-        when (tab) {
-            MainActivity.TAB_SHARE -> ShareTab(m, snackbar)
-            MainActivity.TAB_SETTINGS -> SettingsTab(
-                m, snackbar, category, onCategory = { category = it },
-                onOpenShare = { onTab(MainActivity.TAB_SHARE) },
-            )
-            else -> ConnectTab(m, snackbar, onOpenSettings = {
-                category = SettingsCategory.NETWORK_DEVICE
-                onTab(MainActivity.TAB_SETTINGS)
-            })
+    val backdrop = rememberGlassBackdrop()
+    val keyboardOpen = WindowInsets.isImeVisible
+    val direction = LocalLayoutDirection.current
+    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+        Scaffold(
+            modifier = Modifier.imePadding(),
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = { if (!keyboardOpen) FloatingNavigation(tab, host.running, onTab) },
+        ) { padding ->
+            // 底部留白放在各页滚动内容的末尾，让页面经过悬浮按钮下方。
+            CompositionLocalProvider(LocalNavigationHeight provides padding.calculateBottomPadding()) {
+                Box(Modifier.fillMaxSize().padding(
+                    start = padding.calculateStartPadding(direction),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(direction),
+                )) {
+                    val page = Modifier.fillMaxSize()
+                    when (tab) {
+                        MainActivity.TAB_SETTINGS -> SettingsTab(
+                            page, snackbar, category, onCategory = { category = it },
+                            onOpenShare = { onTab(MainActivity.TAB_SHARE) },
+                        )
+                        MainActivity.TAB_SHARE -> Box(page.glassSource()) { ShareTab(page, snackbar) }
+                        else -> Box(page.glassSource()) {
+                            ConnectTab(page, snackbar, onOpenSettings = {
+                                category = SettingsCategory.NETWORK_DEVICE
+                                onTab(MainActivity.TAB_SETTINGS)
+                            })
+                        }
+                    }
+                }
+            }
         }
     }
 }

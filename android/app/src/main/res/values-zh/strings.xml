@@ -250,7 +250,7 @@
     <string name="av_sync_desc">看视频时让画面与声音对齐，会增加操作延迟；播放声音时生效</string>
     <string name="show_stats">顶部显示状态信息</string>
     <string name="show_stats_desc">在远程画面上方显示走的路、编码格式、帧率、分辨率、码率、解码器、延迟和卡顿帧</string>
-    <string name="auto_rotate">重力感应自动旋转</string>
+    <string name="auto_rotate">横竖屏自动切换</string>
     <string name="auto_rotate_desc">自动跟随手机横竖屏方向，仍可在菜单中手动切换</string>
     <string name="double_tap_keyboard">双击侧边线开关键盘</string>
     <string name="double_tap_keyboard_desc">双击侧边细线显示或收起键盘，单击或向内滑动打开菜单</string>
@@ -494,6 +494,7 @@
     <string name="extension_local">使用本机屏幕分辨率</string>
     <string name="extension_custom">自定义</string>
     <string name="extension_presets">选择分辨率预设</string>
+    <string name="extension_compatible">兼容</string>
     <string name="extension_native">本机</string>
     <string name="extension_follow">跟随本机</string>
     <string name="extension_landscape">横屏</string>
@@ -512,7 +513,7 @@
     <string name="extension_off">把这台设备用作电脑的第二块屏幕，电脑原来的屏幕照常使用</string>
     <string name="extension_starting">正在添加独立显示器，画面会自动切换</string>
     <string name="extension_privacy">扩展屏与防窥模式不能同时使用。请关闭防窥模式后重新连接。</string>
-    <string name="extension_failed">无法使用此分辨率的扩展屏。请确认电脑主屏已点亮，且其他扩展屏会话使用相同分辨率，然后重新连接。</string>
+    <string name="extension_failed">扩展屏未能启动。请确认电脑主屏已亮，返回后换一个分辨率重试。如果已有设备在用扩展屏，请选相同的分辨率。</string>
     <string name="problem_extension_unavailable">对方无法创建扩展屏。请使用 Mac 或为所有用户安装了 Airhandup 和虚拟显示器驱动的 Windows 电脑，并更新两端的 Airhandup。</string>
     <string name="menu_fit">适应屏幕</string>
     <string name="menu_fit_desc">将放大后的画面恢复为适应屏幕大小</string>

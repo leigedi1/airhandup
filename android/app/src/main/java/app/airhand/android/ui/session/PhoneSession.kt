@@ -172,7 +172,7 @@ private fun initialMode(setting: TouchMode, os: OsKind) = when (setting) {
  * 控制手机时底部有返回 / 主页 / 最近任务三个键。第一次使用某种操作方式时先说明手势。
  * 控制电脑时可以在画面上叠一层游戏按键（菜单 → 游戏，见 [GameControls]），编辑方案时盖上 [GameEditOverlay]。
  * 设置里打开状态信息时画面上方显示它（[StatsHud]）。
- * 横屏还是竖屏：默认跟着手机的方向，设置里关掉自动旋转则跟着对方画面走，菜单里都可以换
+ * 横竖屏默认跟随远程画面，开启自动切换后跟随手机方向，也可以在菜单里手动切换。
  * （[landscape] 是现在的方向，[onRotate] 换到另一个方向，见 [SessionActivity]）。
  */
 @OptIn(ExperimentalLayoutApi::class)

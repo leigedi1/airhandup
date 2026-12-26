@@ -89,6 +89,7 @@ import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
 import app.airhand.android.host.InputService
 import app.airhand.android.ui.ConfirmDialog
+import app.airhand.android.ui.LocalNavigationHeight
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.SectionTitle
 import app.airhand.android.ui.serverColor
@@ -476,7 +477,9 @@ private fun SharePage(modifier: Modifier, running: Boolean, deviceName: String, 
                 }
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) { content() }
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalNavigationHeight.current + 16.dp),
+        ) { content() }
     }
 }
 

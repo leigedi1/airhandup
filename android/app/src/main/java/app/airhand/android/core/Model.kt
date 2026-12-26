@@ -280,6 +280,15 @@ data class ExtensionResolution(
     fun oriented(wide: Boolean, follow: Boolean = this.follow) =
         if (wide == landscape) copy(follow = follow) else copy(width = height, height = width, follow = follow)
 
+    /** Windows 驱动会同时登记这两组常用分辨率和它们的横竖屏模式。 */
+    fun windowsPresets(): List<ExtensionResolution> {
+        val hd = ExtensionResolution(1280, 720).oriented(landscape, follow = true)
+        val fullHd = ExtensionResolution(1920, 1080).oriented(landscape, follow = true)
+        val standard = if (maxOf(width, height) < 1920) listOf(hd, fullHd) else listOf(fullHd, hd)
+        val native = copy(follow = true, position = ExtensionPosition.RIGHT)
+        return if (native.valid && native !in standard) standard + native else standard
+    }
+
     fun presets(): List<ExtensionResolution> = buildList {
         for (scale in listOf(1.0, 0.75, 2.0 / 3, 0.5)) {
             val size = ExtensionResolution((width * scale).roundToInt(), (height * scale).roundToInt())

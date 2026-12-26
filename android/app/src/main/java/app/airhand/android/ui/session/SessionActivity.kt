@@ -137,7 +137,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         view = RemoteView(this, this).apply {
             interactive = !tv && !s.viewOnly
         }
-        // 横竖屏：默认跟随手机重力感应自动旋转，也可在设置里关闭改为跟随对方画面方向，或菜单里手动切换；电视保持横屏
+        // 默认跟随远程画面，开启横竖屏自动切换后跟随手机方向。电视保持横屏。
         if (AirhandApp.isTv(this)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else if (s.extension != null) {

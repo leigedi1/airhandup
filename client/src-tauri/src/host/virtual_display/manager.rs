@@ -397,15 +397,31 @@ fn run() {
                 }
             }
         }
+        // 驱动报告就绪后仍可能恢复 Windows 记住的旧尺寸。重新核对独立屏，
+        // 不让一次失败的模式切换或过早的 placed() 锁死后续尝试。
         if step == Step::Idle
+            && live
             && wants.extend
             && physical
-            && placement_pending
+            && !plan.isolated
             && let Some(layout) = layout
+            && let Some(f) = &facts
+            && f.extended
         {
-            match topology::position_extension(layout) {
-                Ok(()) => HUB.wants.lock().unwrap().placed(layout),
-                Err(e) => warn!("can't position the extended display: {e:#}"),
+            let wrong_size = f.virtual_mode.is_some_and(|(width, height, _)| {
+                (width, height) != (layout.size.width, layout.size.height)
+            });
+            if (placement_pending || wrong_size) && extension_is_current(layout) {
+                match topology::position_extension(layout) {
+                    Ok(()) => {
+                        // 上一次的 DPI 和尺寸读数可能来自旧模式。
+                        if wrong_size {
+                            mode_set = false;
+                        }
+                        HUB.wants.lock().unwrap().placed(layout);
+                    }
+                    Err(e) => warn!("can't configure the extended display: {e:#}"),
+                }
             }
         }
         let mut busy = true;
@@ -655,6 +671,16 @@ fn layout_change(
 
 fn layout_timed_out(since: &mut Option<Instant>, now: Instant) -> bool {
     now.saturating_duration_since(*since.get_or_insert(now)) >= APPEAR
+}
+
+fn extension_is_current(layout: ExtensionLayout) -> bool {
+    let w = HUB.wants.lock().unwrap();
+    !w.stopping
+        && !w.on
+        && !w.privacy(Instant::now())
+        && w.controls.layout.is_none()
+        && w.extending()
+        && w.extension_layout == Some(layout)
 }
 
 fn layout_is_current(layout: &Option<VirtualLayoutStatus>) -> bool {

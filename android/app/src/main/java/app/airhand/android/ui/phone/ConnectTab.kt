@@ -36,10 +36,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,6 +73,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -131,6 +135,7 @@ import app.airhand.android.host.HostState
 import app.airhand.android.ui.CodeInput
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
+import app.airhand.android.ui.LocalNavigationHeight
 import app.airhand.android.ui.Logo
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.OsAvatar
@@ -237,6 +242,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var confirming by remember { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
     // 配对重试沿用原会话的连接方式（null 是终端），不用可能已改变的首页选项。
     var askUser by remember(client) { mutableStateOf<PairingPrompt?>(null) }
+    var extensionDeviceId by rememberSaveable(address) { mutableStateOf<String?>(null) }
     var matchScreen by rememberSaveable { mutableStateOf(true) }
     var localLandscape by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var position by rememberSaveable { mutableStateOf(ExtensionPosition.RIGHT) }
@@ -315,10 +321,15 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
 
     val selected = settings.codeMode
 
-    fun connect(parsed: String, mode: Mode) {
+    // 扩展屏创建失败后连接本身仍是 Live，重试时不能回到旧的失败页。
+    fun reusableSession(parsed: String, mode: Mode) = app.session.value?.takeIf {
+        it.server == address && it.code == parsed && it.mode == mode &&
+            it.extensionDisplay.value?.state?.active != false
+    }
+
+    fun connect(parsed: String, mode: Mode, requested: ExtensionResolution?) {
         val resolution = if (mode == Mode.EXTENSION) {
-            // 从其他模式的菜单打开扩展屏时，不能使用当前看不见的自定义输入。
-            val size = if (selected != Mode.EXTENSION) screen.copy(follow = true) else chosenSize.copy(position = position)
+            val size = requested ?: screen.copy(follow = true)
             if (!size.valid) {
                 sizeError = true
                 if (code != parsed) scope.launch { snackbar.showSnackbar(ctx.getString(R.string.extension_invalid)) }
@@ -327,8 +338,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             size
         } else null
         // 已经在连这台了（连点两下、输入法重复提交）
-        val cur = app.session.value
-        if (cur != null && cur.server == address && cur.code == parsed && cur.mode == mode && cur.extension == resolution) {
+        val cur = reusableSession(parsed, mode)
+        if (cur != null && cur.extension == resolution) {
             when (cur.phase.value) {
                 RemoteSession.Phase.Live, is RemoteSession.Phase.Reconnecting -> {
                     ctx.startActivity(Intent(ctx, SessionActivity::class.java))
@@ -377,7 +388,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     // 仅首次连接显示“取消等待”。已经开过的终端离线时仍可通过卡片查看，关闭要确认。
     val waitingTerminals = localTerminals.filter { !it.presented && phases[it] is RemoteSession.Phase.WaitingHost }.associateBy { it.code }
 
-    fun go(c: String, mode: Mode?) {
+    fun go(c: String, mode: Mode?, requested: ExtensionResolution? = null) {
         if (app.controller !== client) return
         val parsed = Code.parse(c)
         if (parsed == null) {
@@ -385,10 +396,22 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             errorCode = c
             return
         }
-        if (mode == null) openTerminal(parsed) else connect(parsed, mode)
+        if (mode == null) openTerminal(parsed) else connect(parsed, mode, requested)
     }
 
-    fun submit(c: String) = go(c, app.settings.value.codeMode)
+    // 只有从控制码表单连接时才读取表单内的自定义宽高。
+    fun submit(c: String) = go(c, app.settings.value.codeMode, chosenSize.copy(position = position))
+
+    fun openDevice(device: SavedDevice, mode: Mode?) {
+        if (mode != Mode.EXTENSION) return go(device.code, mode)
+        val existing = reusableSession(device.code, mode)
+        if (existing != null) return go(device.code, mode, existing.extension)
+        if (OsKind.of(device.hostOs) == OsKind.WINDOWS) {
+            extensionDeviceId = device.id
+        } else {
+            go(device.code, mode)
+        }
+    }
 
     fun cardName(name: String, server: String): String =
         if (settings.relays.isEmpty()) name else "$name · ${settings.relay(server)?.label ?: server}"
@@ -429,9 +452,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             wallpaper = accountState.wallpapers[detailDevice.id],
             connecting = busyCode == detailDevice.code || detailDevice.code in connectingTerminals,
             waiting = waitingCode == detailDevice.code || detailDevice.code in waitingTerminals,
-            error = if (errorCode == detailDevice.code && code != detailDevice.code) visibleError else null,
+            error = if (errorCode == detailDevice.code) visibleError else null,
             onBack = { selectedDeviceId = null },
-            onConnect = { mode -> go(detailDevice.code, mode) },
+            onConnect = { mode -> openDevice(detailDevice, mode) },
             onCancel = { cancel(detailDevice.code) },
             onAutoPrivacy = { app.devices.setAutoPrivacy(detailDevice.id, it) },
             onAutoHostMute = { app.devices.setAutoHostMute(detailDevice.id, it) },
@@ -442,7 +465,10 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             },
             onDelete = { deleting = detailDevice; selectedDeviceId = null },
         )
-    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    } else LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalNavigationHeight.current + 16.dp),
+    ) {
         item {
             FlowRow(
                 Modifier
@@ -699,7 +725,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     actionPending = d.code in pendingActions,
                     waiting = waitingCode == d.code || d.code in waitingTerminals,
                     error = if (errorCode == d.code && code != d.code) visibleError else null,
-                    onConnect = { mode -> go(d.code, mode) },
+                    onConnect = { mode -> openDevice(d, mode) },
                     onQuick = { selectedDeviceId = d.id },
                     onAction = { confirming = d to it },
                     onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
@@ -715,6 +741,22 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             }
         }
     }
+    }
+
+    extensionDeviceId?.let { id ->
+        val device = devices.firstOrNull { it.id == id }
+        if (device != null) {
+            ExtensionDialog(
+                screen = screen,
+                onDismiss = { extensionDeviceId = null },
+                onConnect = { size ->
+                    extensionDeviceId = null
+                    go(device.code, Mode.EXTENSION, size)
+                },
+            )
+        } else {
+            LaunchedEffect(id) { extensionDeviceId = null }
+        }
     }
 
     confirming?.let { (device, action) ->
@@ -966,6 +1008,53 @@ private fun ConnectionModes(selected: Mode?, enabled: Boolean, onSelect: (Mode?)
             }
         }
     }
+}
+
+@Composable
+private fun ExtensionDialog(
+    screen: ExtensionResolution,
+    onDismiss: () -> Unit,
+    onConnect: (ExtensionResolution) -> Unit,
+) {
+    val sizes = remember(screen) { screen.windowsPresets() }
+    var choice by rememberSaveable { mutableStateOf(0) }
+    var side by rememberSaveable { mutableStateOf(ExtensionPosition.RIGHT) }
+    val selectedSize = sizes.getOrElse(choice) { sizes.first() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.extension_mode)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.extension_off))
+                Column(Modifier.selectableGroup()) {
+                    Text(stringResource(R.string.extension_resolution), style = MaterialTheme.typography.labelLarge)
+                    sizes.forEachIndexed { index, size ->
+                        val checked = size == selectedSize
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(checked, role = Role.RadioButton) { choice = index },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = checked, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            val label = when {
+                                size.width == screen.width && size.height == screen.height -> R.string.extension_native
+                                index == 0 -> R.string.extension_compatible
+                                else -> null
+                            }
+                            val suffix = if (label == null) "" else " · " + stringResource(label)
+                            Text("${size.width} × ${size.height}$suffix")
+                        }
+                    }
+                }
+                ExtensionPositionPicker(side, enabled = true) { side = it }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConnect(selectedSize.copy(position = side)) }) { Text(stringResource(R.string.connect)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
