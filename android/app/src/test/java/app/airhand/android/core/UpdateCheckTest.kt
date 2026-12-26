@@ -64,6 +64,33 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun officialFeedFollowsRepositoryIdAndFindsAndroidBehindDesktopReleases() {
+        val canonical = "leigedi1/renamed"
+        val vc = app.airhand.android.BuildConfig.VERSION_CODE
+        val sample = JSONArray()
+            .put(release("v2.0.3", false, withApk = false))
+            .put(release("v2.0.2", true))
+        for (code in listOf(vc + 2, vc + 1)) {
+            val entry = release("v2.0.1", false)
+            val asset = entry.getJSONArray("assets").getJSONObject(1)
+            asset.put("name", "Airhandup_1.0.10_android.apk")
+            asset.put("label", "Android (versionCode=$code)")
+            asset.put("browser_download_url", "https://github.com/$repo/releases/download/v2.0.1/Airhandup_1.0.10_android.apk")
+            sample.put(entry)
+        }
+        fun check(source: String) = UpdateCheck.check("leigedi1/airhandup", UpdateChannel.STABLE, v("1.0.10"), "", "") { url, api ->
+            assertTrue(api)
+            assertEquals("https://api.github.com/repositories/1469802565/releases?per_page=30", url)
+            sample.toString().replace(repo, source)
+        }
+        val found = check(canonical)!!
+        assertEquals(vc + 2, found.versionCode)
+        assertEquals("1.0.10", found.version)
+        assertTrue(found.url.startsWith("https://github.com/$canonical/releases/download/"))
+        assertThrows(java.io.IOException::class.java) { check("other/renamed") }
+    }
+
+    @Test
     fun versions() {
         assertTrue(v("0.4.1") > v("0.4.1-rc.10"))
         assertTrue(v("0.4.1-rc.10") > v("0.4.1-rc.9"))

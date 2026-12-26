@@ -97,7 +97,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.airhand.android.AirhandApp
-import app.airhand.android.BuildConfig
 import app.airhand.android.R
 import app.airhand.android.controller.VideoDecoder
 import app.airhand.android.core.Code
@@ -107,6 +106,7 @@ import app.airhand.android.core.Native
 import app.airhand.android.core.UpdateChannel
 import app.airhand.android.core.UpdateProblem
 import app.airhand.android.core.UpdateState
+import app.airhand.android.core.Updater
 import app.airhand.android.data.AppLanguage
 import app.airhand.android.core.RoutePolicy
 import app.airhand.android.data.Relay
@@ -459,12 +459,12 @@ internal fun SettingsTab(
             R.string.version,
             keywords = "GitHub Airhandup",
         ) {
-            Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Native.protocolVersion()))
+            Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, Updater.currentLabel, Native.protocolVersion()))
             Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
             Item(Icons.Outlined.Link, "GitHub (Airhandup)", FORK_URL) { openUrl(ctx, FORK_URL) }
         },
         if (app.updater.enabled) SettingsGroup(SettingsCategory.ABOUT, R.string.update_title,
-            R.string.update_channel, R.string.update_auto, R.string.update_check, R.string.update_proxy, R.string.update_notes,
+            R.string.update_channel, R.string.update_auto, R.string.update_check, R.string.update_proxy, R.string.update_notes, R.string.update_source,
             keywords = "下载 升级 安装 update",
         ) {
             UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
@@ -827,9 +827,11 @@ private fun UpdateItems(
     ) {
         if (release != null || state is UpdateState.Installing) updater.install(ctx) else updater.check()
     }
-    if (release != null) {
-        Item(Icons.Outlined.Description, stringResource(R.string.update_notes), stringResource(R.string.update_notes_desc)) { updater.openPage(ctx) }
-    }
+    Item(
+        Icons.Outlined.Description,
+        stringResource(if (release == null) R.string.update_source else R.string.update_notes),
+        "GitHub · ${Updater.REPO}",
+    ) { updater.openPage(ctx) }
     val editable = state !is UpdateState.Downloading && state !is UpdateState.Installing
     Item(Icons.Outlined.NewReleases, stringResource(R.string.update_channel), updateChannelName(settings.updateChannel), enabled = editable, onClick = onChannel)
     if (updater.supportsProxy) {

@@ -214,7 +214,7 @@ object Messages {
     fun update(ctx: Context, s: UpdateState): String = when (s) {
         UpdateState.Idle -> ctx.getString(R.string.update_idle)
         UpdateState.Checking -> ctx.getString(R.string.update_checking)
-        UpdateState.UpToDate -> ctx.getString(R.string.update_up_to_date, Updater.CURRENT.toString())
+        UpdateState.UpToDate -> ctx.getString(R.string.update_up_to_date, Updater.currentLabel)
         is UpdateState.Available -> ctx.getString(
             if (s.release.prerelease) R.string.update_available_pre else R.string.update_available,
             s.release.displayVersion,

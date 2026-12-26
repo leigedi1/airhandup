@@ -37,7 +37,7 @@ import java.security.MessageDigest
  * （client/src-tauri/src/update/）是同一套规则：
  *
  * * 更新源：构建时的 AIRHAND_UPDATE_REPO（`owner/repo`，BuildConfig.UPDATE_REPO）。发布流程设成仓库自己；
- *   自己构建、没有设置的不检查更新（发布的 APK 里编译进去的是发布者的中转服务器）；
+ *   内置仓库直连时按 GitHub 仓库 ID 查询，重命名后仍可识别新地址。
  * * 通道：正式版（默认）只看正式发布的版本；预发布版也看 Pre-release（-rc.N），哪个新用哪个。只往新版本升级；
  * * 打开了"自动检查更新"（默认打开）时，打开 Airhand 时检查（最多 6 小时一次）；设置里也可以马上检查；
  * * 编入公钥时用签名清单校验，检查和下载都可走加速源。否则只直连，用 GitHub 的 SHA-256 或 SHA256SUMS.txt。
@@ -165,6 +165,12 @@ object UpdateCheck {
     /** 发布里的 APK 叫 `Airhand_<版本>_android.apk`（见 release.yml） */
     const val ASSET_SUFFIX = "android.apk"
 
+    // The repository ID survives renames. Only trust the canonical name supplied by
+    // GitHub itself for this ID, never a name supplied by a proxy or arbitrary feed.
+    private const val OFFICIAL_REPO = "leigedi1/airhandup"
+    private const val OFFICIAL_RELEASES = "https://api.github.com/repositories/1469802565/releases?per_page=30"
+    private val officialPage = Regex("""https://github[.]com/(leigedi1/[A-Za-z0-9_.-]+)/releases/tag/[^/]+""")
+
     /** `sha256:<64 位十六进制>` → 小写十六进制 */
     fun digest(d: String?): String? {
         val hex = d?.trim()?.removePrefix("sha256:")?.lowercase() ?: return null
@@ -250,6 +256,14 @@ object UpdateCheck {
         fetch: (url: String, api: Boolean) -> String,
     ): UpdateRelease? {
         if (proxy.isNotEmpty() && (key.isEmpty() || UpdateProxy.normalize(proxy) != proxy)) throw InvalidManifest()
+        if (repo == OFFICIAL_REPO && proxy.isEmpty() && key.isEmpty()) {
+            // Windows-only releases can be newer than the latest Android package.
+            val releases = JSONArray(fetch(OFFICIAL_RELEASES, true))
+            val page = releases.optJSONObject(0)?.optString("html_url").orEmpty()
+            val canonical = officialPage.matchEntire(page)?.groupValues?.get(1)
+                ?: throw IOException("unexpected GitHub release page")
+            return pick(releases, channel, current, canonical)
+        }
         val api = "${proxy}https://api.github.com/repos/$repo/releases"
         val releases = when (channel) {
             UpdateChannel.STABLE -> JSONArray().put(JSONObject(fetch("$api/latest", true)))
@@ -420,6 +434,8 @@ class Updater(context: Context, private val settings: SettingsStore) {
             c.connectTimeout = 20_000
             c.readTimeout = 60_000
             c.instanceFollowRedirects = false
+            c.useCaches = false
+            if (accept != null) c.setRequestProperty("Cache-Control", "no-cache")
             c.setRequestProperty("User-Agent", "Airhand/${BuildConfig.VERSION_NAME} (android)")
             accept?.let { c.setRequestProperty("Accept", it) }
             try {
@@ -455,9 +471,8 @@ class Updater(context: Context, private val settings: SettingsStore) {
             try {
                 c.text(if (api) 8 shl 20 else 64 shl 10)
             } catch (e: HttpError) {
-                if (e.code != 404) throw e
-                if (!api) throw InvalidManifest()
-                if (channel == UpdateChannel.STABLE && proxy.isEmpty()) "{}" else throw e
+                if (!api && e.code == 404) throw InvalidManifest()
+                throw e
             } finally {
                 c.disconnect()
             }
@@ -614,6 +629,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
         /** 现在的版本 */
         val CURRENT: AppVersion = AppVersion.parse(BuildConfig.VERSION_NAME) ?: AppVersion(0, 0, 0, emptyList())
+        val currentLabel = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     }
 }
 
