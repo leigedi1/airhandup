@@ -539,15 +539,18 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         }
     }
 
-    /**
-     * 外接鼠标在画面上时不显示系统指针：对方的光标本机已经画了（[Overlay]，或者画在画面里），再叠一个系统的就有两个。
-     * 直通（控制手机）不画光标，系统指针照常显示；抓住鼠标时系统自己会隐藏
-     */
-    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
-        if (interactive && (showCursor || !localCursor) && editor == null && content.contains(event.getX(pointerIndex), event.getY(pointerIndex))) {
-            return PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
+    /** Android 系统指针独立于远端光标图层。相对移动被系统捕获时由 Android 隐藏。 */
+    var hideSystemPointer = false
+        set(value) {
+            if (field == value) return
+            field = value
+            pointerIcon = PointerIcon.getSystemIcon(context, if (value) PointerIcon.TYPE_NULL else PointerIcon.TYPE_ARROW)
         }
-        return super.onResolvePointerIcon(event, pointerIndex)
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        val inside = content.contains(event.getX(pointerIndex), event.getY(pointerIndex))
+        val hide = hideSystemPointer && interactive && editor == null && inside
+        return PointerIcon.getSystemIcon(context, if (hide) PointerIcon.TYPE_NULL else PointerIcon.TYPE_ARROW)
     }
 
     override fun onCapturedPointerEvent(e: MotionEvent): Boolean {

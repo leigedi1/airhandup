@@ -5,24 +5,11 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.automirrored.filled.ScreenShare
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.automirrored.outlined.ScreenShare
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -166,33 +153,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_CONNECT,
-                    onClick = { onTab(MainActivity.TAB_CONNECT) },
-                    icon = { Icon(if (tab == 0) Icons.Filled.Devices else Icons.Outlined.Devices, null) },
-                    label = { Text(stringResource(R.string.tab_connect)) },
-                )
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_SHARE,
-                    onClick = { onTab(MainActivity.TAB_SHARE) },
-                    icon = {
-                        BadgedBox(badge = { if (host.running) Badge() }) {
-                            @Suppress("DEPRECATION")
-                            Icon(if (tab == 1) Icons.AutoMirrored.Filled.ScreenShare else Icons.AutoMirrored.Outlined.ScreenShare, null)
-                        }
-                    },
-                    label = { Text(stringResource(R.string.tab_share)) },
-                )
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_SETTINGS,
-                    onClick = { onTab(MainActivity.TAB_SETTINGS) },
-                    icon = { Icon(if (tab == 2) Icons.Filled.Settings else Icons.Outlined.Settings, null) },
-                    label = { Text(stringResource(R.string.tab_settings)) },
-                )
-            }
-        },
+        bottomBar = { FloatingNavigation(tab, host.running, onTab) },
     ) { padding ->
         val m = Modifier.padding(padding)
         when (tab) {

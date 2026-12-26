@@ -15,8 +15,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -56,7 +54,8 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.Settings
+import app.airhand.android.data.BarKeys
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
@@ -266,8 +265,9 @@ fun PhoneSession(
     val currentDisplay by session.currentDisplay.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
+    LaunchedEffect(settings.hideSystemPointer) { view.hideSystemPointer = settings.hideSystemPointer }
     LaunchedEffect(cursor, extension, settings.localCursor) {
-        // 扩展屏里始终带着电脑的真实指针。手机不再叠加上次触摸位置的指针，外接鼠标的系统指针也仍然隐藏。
+        // 扩展屏里始终带着电脑的真实指针。手机不再叠加上次触摸位置的指针。
         val extended = extension == ExtensionState.ON
         view.localCursor = !extended && settings.localCursor
         view.setCursor(if (extended) cursor.copy(inFrame = true) else cursor)
@@ -299,13 +299,22 @@ fun PhoneSession(
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
     val hasShortcuts = ShortcutDefaults.supports(os)
-    val shortcutPanel = hasShortcuts && keyboardOpen.value && shortcutsOpen
-    LaunchedEffect(keyboardOpen.value, shortcutPanel) {
-        if (keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
+    var editingBar by remember { mutableStateOf(false) }
+    val shortcutPanel = hasShortcuts && keyboardOpen.value && shortcutsOpen && BarKeys.PANEL in settings.barKeys
+    if (editingBar) {
+        BarEditor(settings.barKeys, os, cancel = { editingBar = false }) { selected ->
+            kb.mods.keys.toList().filter { it.code !in selected }.forEach { kb.mods.remove(it) }
+            if (BarKeys.PANEL !in selected) shortcutsOpen = false
+            app.updateSettings { it.copy(barKeys = selected) }
+            editingBar = false
+        }
+    }
+    LaunchedEffect(keyboardOpen.value, shortcutPanel, editingBar) {
+        if (keyboardOpen.value && !shortcutPanel && !editingBar) view.showKeyboard() else view.hideKeyboard()
     }
     LaunchedEffect(imeVisible) {
         // 换成快捷键面板时系统键盘是我们收起来的，不算关键盘
-        if (imeWasVisible && !imeVisible && !shortcutPanel) keyboardOpen.value = false
+        if (imeWasVisible && !imeVisible && !shortcutPanel && !editingBar) keyboardOpen.value = false
         imeWasVisible = imeVisible
     }
     // 特殊键那一排：控制电脑时键盘一打开就有（换成快捷键面板、接着实体键盘没弹出系统键盘时也在），控制手机时跟着系统键盘
@@ -503,7 +512,8 @@ fun PhoneSession(
                 },
                 shortcuts = shortcutPanel,
                 onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
-                onHide = { keyboardOpen.value = false },
+                keys = settings.barKeys,
+                onEdit = { editingBar = true },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(bottom = barBottom)
@@ -812,11 +822,11 @@ private fun QuickControls(
         QuickRow(minRowWidth = 180.dp) { cell, stacked ->
             Action(
                 Icons.Outlined.VisibilityOff,
-                "隐藏系统鼠标",
+                androidx.compose.ui.res.stringResource(R.string.hide_system_pointer),
                 cell,
                 stacked,
-                active = !settings.localCursor,
-            ) { app.updateSettings { it.copy(localCursor = !it.localCursor) } }
+                active = settings.hideSystemPointer,
+            ) { app.updateSettings { it.copy(hideSystemPointer = !it.hideSystemPointer) } }
             Action(
                 Icons.Outlined.Speed,
                 "性能浮窗",
@@ -1635,10 +1645,17 @@ private fun KeysBar(
     onToggleExpanded: () -> Unit = {},
     shortcuts: Boolean = false,
     onShortcuts: (() -> Unit)?,
-    onHide: () -> Unit,
+    keys: List<String>,
+    onEdit: () -> Unit,
     modifier: Modifier,
 ) {
-    val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
+    val pinned = keys.lastOrNull() == BarKeys.PANEL
+    @Composable fun panelButton() {
+        if (onShortcuts != null) Key(
+            stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts),
+            compact, textColor = Color(0xFF3B82F6), onClick = onShortcuts,
+        )
+    }
     val barMod = if (expanded) {
         modifier.fillMaxWidth().background(Color(0xFF1B1F2B))
     } else {
@@ -1668,40 +1685,18 @@ private fun KeysBar(
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Key("Esc", compact) { kb.press("Escape") }
-                        Key("Tab", compact) { kb.press("Tab") }
-                        ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
-                        ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
-                        ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
-                        ModKey(meta, kb, KeyboardController.Mod.META, compact)
-                        Key("←", compact) { kb.press("ArrowLeft") }
-                        Key("↑", compact) { kb.press("ArrowUp") }
-                        Key("↓", compact) { kb.press("ArrowDown") }
-                        Key("→", compact) { kb.press("ArrowRight") }
-                        Key("Del", compact) { kb.press("Delete") }
-                        Key("Home", compact) { kb.press("Home") }
-                        Key("End", compact) { kb.press("End") }
-                        Key("PgUp", compact) { kb.press("PageUp") }
-                        Key("PgDn", compact) { kb.press("PageDown") }
-                        for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                        for (code in keys) {
+                            val mod = KeyboardController.Mod.entries.firstOrNull { it.code == code }
+                            when {
+                                code == BarKeys.PANEL -> if (!pinned) panelButton()
+                                mod != null -> ModKey(keyLabel(code, os), kb, mod, compact)
+                                else -> Key(keyLabel(code, os), compact) { kb.press(code) }
+                            }
+                        }
                     }
-                    if (onShortcuts != null) {
-                        Box(
-                            Modifier
-                                .width(1.dp)
-                                .height(if (compact) 20.dp else 24.dp)
-                                .background(Color(0x38FFFFFF)),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        ShortcutToggleKey(
-                            label = stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts),
-                            active = shortcuts,
-                            compact = compact,
-                            onClick = onShortcuts,
-                        )
-                    }
-                    IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
-                        Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                    if (pinned) panelButton()
+                    IconButton(onClick = onEdit, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
+                        Icon(Icons.Outlined.Settings, stringResource(R.string.keys_toolbar), tint = Color.White)
                     }
                 }
             }
@@ -1724,43 +1719,7 @@ private fun KeysBar(
 }
 
 @Composable
-private fun ShortcutToggleKey(
-    label: String,
-    active: Boolean,
-    compact: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    val bg = Brush.verticalGradient(
-        if (active) {
-            listOf(Color(0xFF22C55E), Color(0xFF15803D))
-        } else {
-            listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8))
-        },
-    )
-    Box(
-        Modifier
-            .padding(horizontal = 2.dp, vertical = if (compact) 3.dp else 4.dp)
-            .shadow(elevation = 4.dp, shape = shape)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, Color(0x77FFFFFF), shape)
-            .height(if (compact) 28.dp else 32.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = Color.White,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = if (compact) 12.sp else 13.sp,
-        )
-    }
-}
-
-@Composable
-private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, onClick: () -> Unit) {
+private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, textColor: Color = Color.White, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var flashSerial by remember { mutableIntStateOf(0) }
@@ -1787,7 +1746,7 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = if (compact) 13.sp else 14.sp)
+        Text(label, color = textColor, fontSize = if (compact) 13.sp else 14.sp)
     }
 }
 

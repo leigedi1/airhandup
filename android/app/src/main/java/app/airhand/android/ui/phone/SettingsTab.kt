@@ -3,6 +3,11 @@ package app.airhand.android.ui.phone
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import app.airhand.android.ui.glassPill
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.Mic
+import android.speech.RecognizerIntent
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -199,11 +204,11 @@ internal fun SettingsTab(
     val groups = listOfNotNull(
         SettingsGroup(
             SettingsCategory.GENERAL, R.string.account_title,
-            R.string.account_login, R.string.account_password, R.string.account_email, R.string.account_sync,
-            keywords = "注册 忘记密码 登录 找回密码 sign in password",
+            R.string.account_login, R.string.account_password, R.string.account_email, R.string.account_bio,
+            keywords = "注册 忘记密码 登录 找回密码 指纹 面部识别 重置密码 sign in password biometrics",
         ) {
-            Item(Icons.Outlined.AccountCircle, account.user?.username ?: stringResource(R.string.account_login),
-                account.user?.email.orEmpty()) {
+            Item(Icons.Outlined.AccountCircle, stringResource(R.string.account_title),
+                account.user?.username ?: stringResource(R.string.account_login)) {
                 dialog = "account"
             }
         },
@@ -511,6 +516,14 @@ internal fun SettingsTab(
         focus.clearFocus()
     }
     BackHandler(search.isNotEmpty()) { clearSearch() }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
+                search = it
+                focus.clearFocus()
+            }
+        }
+    }
     Column(modifier) {
         TextField(
             value = search,
@@ -518,16 +531,30 @@ internal fun SettingsTab(
             placeholder = { Text(stringResource(R.string.settings_search)) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = if (search.isEmpty()) null else {
+            trailingIcon = if (search.isEmpty()) {
+                {
+                    IconButton(onClick = {
+                        val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        try {
+                            voice.launch(intent)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_missing)) }
+                        } catch (_: SecurityException) {
+                            scope.launch { snackbar.showSnackbar(ctx.getString(R.string.voice_denied)) }
+                        }
+                    }) { Icon(Icons.Outlined.Mic, stringResource(R.string.voice_search)) }
+                }
+            } else {
                 { IconButton(onClick = ::clearSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.clear)) } }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).glassPill(),
+            shape = RoundedCornerShape(50),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
@@ -748,7 +775,7 @@ private fun SettingsList(groups: List<SettingsGroup>, searching: Boolean) {
         for (group in groups) {
             val title = stringResource(group.title)
             val page = stringResource(group.page.label)
-            if (title != page || searching) {
+            if ((title != page && group.title != R.string.account_title) || searching) {
                 SectionTitle(if (!searching || page == title) title else "$page  ›  $title")
             } else Spacer(Modifier.height(14.dp))
             Surface(

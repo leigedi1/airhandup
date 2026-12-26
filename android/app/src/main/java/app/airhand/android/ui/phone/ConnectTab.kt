@@ -867,7 +867,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         )
     }
     if (accountDialog) {
-        AccountDialog(onDismiss = { accountDialog = false })
+        AccountDialog(fromHome = true, onDismiss = { accountDialog = false })
     }
 }
 

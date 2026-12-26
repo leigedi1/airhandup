@@ -77,6 +77,67 @@ class AccountTests(unittest.TestCase):
         info = {"username": self.username, "password": self.password}
         return self.send(self.request("/api/auth/register", info, signed=signed))["token"]
 
+    def enable_biometric(self):
+        token = self.register()
+        key = ec.generate_private_key(ec.SECP256R1())
+        pub = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        proof = key.sign(("Airhandup/enroll/v1\n" + self.username).encode(), ec.ECDSA(hashes.SHA256()))
+        body = {"password": "wrong", "publicKey": base64.b64encode(pub).decode(), "signature": base64.b64encode(proof).decode()}
+        self.send(self.request("/api/account/biometric", body, token), 400)
+        body["password"] = self.password
+        self.send(self.request("/api/account/biometric", body, token))
+        return key, token
+
+    def test_biometric_reset_is_bound_to_device_password_and_one_nonce(self):
+        key, token = self.enable_biometric()
+        user = {"username": self.username}
+        challenge = "/api/auth/biometric/challenge"
+        reset = "/api/auth/biometric/reset"
+        self.send(self.request(challenge, user, signed=False), 403)
+        old, self.key = self.key, ec.generate_private_key(ec.SECP256R1())
+        self.send(self.request(challenge, user), 403)
+        self.key = old
+        nonce = self.send(self.request(challenge, user))["challenge"]
+        password = "ChangedPwd18"
+        message = f"Airhandup/reset/v1\n{self.username}\n{nonce}\n{digest(password.encode())}"
+        proof = key.sign(message.encode(), ec.ECDSA(hashes.SHA256()))
+        body = dict(user, newPassword=password, signature=base64.b64encode(proof).decode())
+        self.send(self.request(reset, dict(body, newPassword="DifferentPwd1")), 403)
+        self.send(self.request(reset, body))
+        self.send(self.request(reset, body), 403)
+        self.send(self.request("/api/auth/me", None, token), 401)
+        self.send(self.request("/api/auth/login", {"account": self.username, "password": password}))
+
+    def test_expired_or_superseded_recovery_challenge_fails(self):
+        key, _ = self.enable_biometric()
+        def challenge():
+            return self.send(self.request("/api/auth/biometric/challenge", {"username": self.username}))["challenge"]
+
+        def reset(nonce):
+            password = "OtherPass99"
+            msg = f"Airhandup/reset/v1\n{self.username}\n{nonce}\n{digest(password.encode())}"
+            proof = key.sign(msg.encode(), ec.ECDSA(hashes.SHA256()))
+            body = {"username": self.username, "newPassword": password, "signature": base64.b64encode(proof).decode()}
+            self.send(self.request("/api/auth/biometric/reset", body), 403)
+
+        old = challenge()
+        latest = challenge()
+        reset(old)
+        with self.service._db_lock, self.service.DB:
+            self.service.DB.execute("UPDATE recovery_keys SET expires_at=0 WHERE nonce=?", (latest,))
+        reset(latest)
+        self.send(self.request("/api/auth/login", {"account": self.username, "password": self.password}))
+
+    def test_recovery_is_revoked_on_password_change_or_disable(self):
+        for disable in (True, False):
+            self.username = uuid.uuid4().hex
+            _, token = self.enable_biometric()
+            if disable:
+                self.send(self.request("/api/account/biometric", {"disable": True}, token))
+            else:
+                self.send(self.request("/api/account/password", {"oldPassword": self.password, "newPassword": "ChangedPw19"}, token))
+            self.send(self.request("/api/auth/biometric/challenge", {"username": self.username}), 403)
+
     def test_session_requires_key_and_fresh_proof(self):
         token = self.register()
         me = "/api/auth/me"

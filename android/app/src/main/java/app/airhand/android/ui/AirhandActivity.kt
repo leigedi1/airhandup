@@ -3,7 +3,7 @@ package app.airhand.android.ui
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.lifecycleScope
 import app.airhand.android.AirhandApp
@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Android 13 起系统负责应用语言和重建界面；旧版在第一次读取资源之前应用语言。 */
-abstract class AirhandActivity : ComponentActivity() {
+abstract class AirhandActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
         AirhandApp.instance.languageOverride()?.let(::applyOverrideConfiguration)

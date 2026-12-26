@@ -86,6 +86,7 @@ fun AccountState.canTakeover(code: String): Boolean {
 
 class AccountStore(context: Context) {
     private val protection = AccountProtection()
+    internal val recovery = RecoveryKey(context)
     private val covers = File(context.cacheDir, "account-covers.json")
     private val syncLock = Mutex()
     private var restored = false
@@ -173,7 +174,7 @@ class AccountStore(context: Context) {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
             val bytes = body?.toString()?.toByteArray() ?: byteArrayOf()
-            if (token.isNotEmpty() || path == "/api/auth/login" || path == "/api/auth/register") {
+            if (token.isNotEmpty() || path.startsWith("/api/auth/biometric/") || path == "/api/auth/login" || path == "/api/auth/register") {
                 protection.sign(conn, path, token, bytes)
             }
             if (body != null) {
@@ -276,12 +277,44 @@ class AccountStore(context: Context) {
         user
     }
 
+    suspend fun setRecovery(activity: androidx.fragment.app.FragmentActivity, password: String, enable: Boolean) {
+        val snapshot = _flow.value
+        val user = snapshot.user ?: error("请先登录")
+        suspend fun save(body: JSONObject) = withContext(Dispatchers.IO) {
+            request("POST", "/api/account/biometric", body, snapshot.token)
+        }
+        if (enable) {
+            recovery.enroll(activity, user.username) { save(it.put("password", password)) }
+        } else {
+            save(JSONObject().put("disable", true))
+            recovery.clear()
+        }
+    }
+
+    suspend fun resetWithBiometric(activity: androidx.fragment.app.FragmentActivity, username: String, password: String) {
+        val snapshot = _flow.value
+        check(username.isNotBlank() && username.equals(recovery.username, ignoreCase = true)) {
+            activity.getString(app.airhand.android.R.string.bio_wrong_user)
+        }
+        val body = JSONObject().put("username", username)
+        val response = withContext(Dispatchers.IO) {
+            request("POST", "/api/auth/biometric/challenge", body, "")
+        }
+        val signature = recovery.resetProof(activity, response.getString("username"), response.getString("challenge"), password)
+        withContext(Dispatchers.IO) {
+            request("POST", "/api/auth/biometric/reset", body.put("signature", signature).put("newPassword", password), "")
+            recovery.clear()
+            clearSession(snapshot.token)
+        }
+    }
+
     suspend fun changePassword(oldPassword: String, newPassword: String) = withContext(Dispatchers.IO) {
         request(
             "POST",
             "/api/account/password",
             JSONObject().put("oldPassword", oldPassword).put("newPassword", newPassword),
         )
+        if (_flow.value.user?.username == recovery.username) recovery.clear()
     }
 
     suspend fun syncDevices(

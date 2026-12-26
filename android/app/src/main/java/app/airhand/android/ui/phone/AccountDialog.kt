@@ -60,6 +60,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class AccountPage(val title: Int) {
+    Devices(R.string.tab_connect),
+    Recovery(R.string.account_bio),
+    BioReset(R.string.account_reset),
     Login(R.string.account_sign_in),
     Register(R.string.account_register),
     Reset(R.string.account_reset),
@@ -82,13 +85,23 @@ internal fun AccountEntry(username: String?, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun AccountDialog(onDismiss: () -> Unit) {
+internal fun AccountDialog(fromHome: Boolean = false, onDismiss: () -> Unit) {
     val app = AirhandApp.instance
     val state by app.account.flow.collectAsState()
     val user = state.user
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val home = if (user == null) AccountPage.Login else AccountPage.Profile
+    val activity = remember(ctx) {
+        generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<androidx.fragment.app.FragmentActivity>().firstOrNull()
+    }
+    var enabledFor by remember { mutableStateOf(app.account.recovery.username) }
+    val enrolled = enabledFor != null && (user == null || enabledFor == user.username)
+    val home = when {
+        user == null -> AccountPage.Login
+        fromHome -> AccountPage.Devices
+        else -> AccountPage.Profile
+    }
     var page by remember(home) { mutableStateOf(home) }
     var account by remember { mutableStateOf("") }
     var email by remember(user?.id) { mutableStateOf(user?.email.orEmpty()) }
@@ -152,7 +165,7 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back))
                     }
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                        Text(if (page == AccountPage.Profile) user?.username.orEmpty() else stringResource(page.title),
+                        Text(if (page == AccountPage.Profile || page == AccountPage.Devices) user?.username.orEmpty() else stringResource(page.title),
                             style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (page == AccountPage.Profile) Text(
                             user?.email?.ifBlank { null } ?: stringResource(R.string.account_email_empty),
@@ -167,6 +180,9 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium)
 
                 key(page) {
+                    if (page == AccountPage.BioReset && user == null && enrolled) {
+                        AccountField(R.string.account_username, account, { account = it })
+                    }
                     if (page == AccountPage.Login || page == AccountPage.Register) {
                         val login = page == AccountPage.Login
                         AccountField(if (login) R.string.account_identifier else R.string.account_username, account, { account = it })
@@ -191,12 +207,13 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                             } else Hint(R.string.account_no_mail)
                         }
                     }
-                    if (page == AccountPage.Password || page == AccountPage.Email) {
+                    if (page == AccountPage.Password || page == AccountPage.Email || (page == AccountPage.Recovery && !enrolled)) {
                         AccountField(R.string.account_old_password, oldPassword, { oldPassword = it }, KeyboardType.Password)
                     }
                     val validPassword = AccountValidator.validatePassword(password).ok
                     val canLogin = !busy && configured && account.isNotBlank() && password.isNotEmpty()
-                    if (page != AccountPage.Profile && page != AccountPage.Email) {
+                    if (page in listOf(AccountPage.Login, AccountPage.Register, AccountPage.Password, AccountPage.Reset) ||
+                        (page == AccountPage.BioReset && enrolled)) {
                         val login = page == AccountPage.Login
                         AccountField(if (login) R.string.account_password else R.string.account_new_password,
                             password, { password = it }, KeyboardType.Password,
@@ -208,7 +225,7 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                             Primary(R.string.account_login, canLogin, ::signIn)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 TextButton(enabled = !busy, onClick = { navigate(AccountPage.Register) }) { Text(stringResource(R.string.account_register)) }
-                                TextButton(enabled = !busy, onClick = { navigate(AccountPage.Reset) }) { Text(stringResource(R.string.account_forgot)) }
+                                TextButton(enabled = !busy, onClick = { navigate(if (state.smtpConfigured && !enrolled) AccountPage.Reset else AccountPage.BioReset) }) { Text(stringResource(R.string.account_forgot)) }
                             }
                         }
                         AccountPage.Register -> Primary(page.title, configured && !busy && validPassword &&
@@ -221,25 +238,67 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                         AccountPage.Reset -> Primary(page.title, !busy && validPassword && code.length == 6 && AccountValidator.validEmail(email)) {
                             perform {
                                 app.account.resetPassword(email, code, password)
+                                if (user != null) app.account.logout()
                                 account = email
                                 navigate(home)
                                 message = ctx.getString(R.string.account_done)
                             }
                         }
-                        AccountPage.Profile -> {
+                        AccountPage.Devices -> {
+                            Text(when {
+                                state.syncing -> stringResource(R.string.home_syncing)
+                                state.lastSyncedAt != null -> stringResource(R.string.home_synced_count, state.cloudCodes.size)
+                                else -> stringResource(R.string.account_sync)
+                            }, style = MaterialTheme.typography.titleMedium)
+                            state.lastSyncedAt?.let { timestamp ->
+                                Text(stringResource(R.string.home_last_sync, android.text.format.DateUtils.getRelativeTimeSpanString(timestamp)),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
                             Primary(R.string.account_sync, !busy && !state.syncing) {
                                 perform {
                                     app.account.syncDevices(app.devices, app.settings.value.server, HostState.flow.value.code, app.settings.deviceName())
                                     message = ctx.getString(R.string.account_sync_ok)
                                 }
                             }
-                            listOf(AccountPage.Email, AccountPage.Password).forEach { target ->
+                            TextButton(onClick = { navigate(AccountPage.Profile) }, enabled = !busy) { Text(stringResource(R.string.account_title)) }
+                        }
+                        AccountPage.Profile -> {
+                            listOf(AccountPage.Email, AccountPage.Password, AccountPage.Recovery).forEach { target ->
                                 FilledTonalButton(modifier = Modifier.fillMaxWidth(), enabled = !busy,
                                     onClick = { navigate(target) }) { Text(stringResource(target.title)) }
                             }
                             TextButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
                                 perform { app.account.logout(); onDismiss() }
                             }) { Text(stringResource(R.string.account_logout), color = colors.error) }
+                        }
+                        AccountPage.Recovery -> {
+                            Text(if (enrolled) stringResource(R.string.bio_enabled) else stringResource(R.string.bio_setup))
+                            Primary(if (enrolled) R.string.bio_off else R.string.bio_on,
+                                !busy && activity != null && (enrolled || oldPassword.isNotEmpty())) {
+                                perform {
+                                    app.account.setRecovery(requireNotNull(activity), oldPassword, !enrolled)
+                                    enabledFor = app.account.recovery.username
+                                    navigate(AccountPage.Profile)
+                                    message = ctx.getString(R.string.account_saved)
+                                }
+                            }
+                        }
+                        AccountPage.BioReset -> {
+                            if (!enrolled) {
+                                Text(stringResource(R.string.bio_unavailable))
+                            } else {
+                                Text(stringResource(R.string.bio_warning))
+                                Primary(R.string.bio_reset, !busy && validPassword && activity != null && (user != null || account.isNotBlank())) {
+                                    perform {
+                                        app.account.resetWithBiometric(requireNotNull(activity), user?.username ?: account.trim(), password)
+                                        enabledFor = null
+                                        account = user?.username ?: account
+                                        navigate(AccountPage.Login)
+                                        message = ctx.getString(R.string.account_done)
+                                    }
+                                }
+                            }
+                            if (state.smtpConfigured) TextButton(onClick = { navigate(AccountPage.Reset) }) { Text(stringResource(R.string.bio_email)) }
                         }
                         AccountPage.Email -> Primary(page.title, !busy && oldPassword.isNotEmpty() &&
                             AccountValidator.validEmail(email) && (!state.smtpConfigured || code.length == 6)) {
@@ -249,11 +308,17 @@ internal fun AccountDialog(onDismiss: () -> Unit) {
                                 message = ctx.getString(R.string.account_saved)
                             }
                         }
-                        AccountPage.Password -> Primary(page.title, !busy && validPassword && oldPassword.isNotEmpty()) {
-                            perform {
-                                app.account.changePassword(oldPassword, password)
-                                navigate(home)
-                                message = ctx.getString(R.string.account_saved)
+                        AccountPage.Password -> {
+                            Primary(page.title, !busy && validPassword && oldPassword.isNotEmpty()) {
+                                perform {
+                                    app.account.changePassword(oldPassword, password)
+                                    enabledFor = app.account.recovery.username
+                                    navigate(home)
+                                    message = ctx.getString(R.string.account_saved)
+                                }
+                            }
+                            if (enrolled) TextButton(enabled = !busy, onClick = { navigate(AccountPage.BioReset) }) {
+                                Text(stringResource(R.string.bio_use))
                             }
                         }
                     }

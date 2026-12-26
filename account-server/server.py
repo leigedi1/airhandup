@@ -10,7 +10,11 @@ Features:
 
 from __future__ import annotations
 
+import base64
 import hashlib
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from security import digest
 import hmac
 import json
 import os
@@ -27,6 +31,7 @@ from http.server import BaseHTTPRequestHandler
 from security import ALLOWED_ORIGINS, PROOF_ERRORS, PROOF_HEADERS, AccountServer, RateLimits, source_ip, verify_proof
 from typing import Any
 
+BIOMETRIC_PATHS = {"/api/account/biometric", "/api/auth/biometric/challenge", "/api/auth/biometric/reset"}
 LISTEN = os.environ.get("ACCOUNT_LISTEN", "127.0.0.1:8795")
 DB_PATH = os.environ.get("ACCOUNT_DB", "/opt/airhand/account/account.db")
 SESSION_TTL = 60 * 60 * 24 * 30  # 30 days
@@ -94,6 +99,17 @@ def init_db() -> None:
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS recovery_keys (
+                device TEXT NOT NULL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                public_key TEXT NOT NULL,
+                nonce TEXT,
+                expires_at INTEGER
+            );
+            CREATE TRIGGER IF NOT EXISTS revoke_recovery AFTER UPDATE OF pw_hash ON users
+            BEGIN
+                DELETE FROM recovery_keys WHERE user_id=NEW.id;
+            END;
             CREATE TABLE IF NOT EXISTS request_nonces (
                 fingerprint TEXT NOT NULL,
                 nonce TEXT NOT NULL,
@@ -166,6 +182,20 @@ def hash_password(pw: str, salt: bytes | None = None) -> tuple[bytes, bytes]:
 def verify_password(pw: str, salt: bytes, expected: bytes) -> bool:
     _, digest = hash_password(pw, salt)
     return hmac.compare_digest(digest, expected)
+
+
+def recovery_signature(public, body, message):
+    try:
+        if len(public) > 160:
+            return False
+        key = serialization.load_der_public_key(base64.b64decode(public, validate=True))
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+            return False
+        signature = base64.b64decode(str(body.get("signature", "")), validate=True)
+        key.verify(signature, message.encode(), ec.ECDSA(hashes.SHA256()))
+        return True
+    except PROOF_ERRORS:
+        return False
 
 
 def hash_token(token: str) -> str:
@@ -365,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
             self._cors()
             self.end_headers()
             return
-        auth = path in ("/api/auth/login", "/api/auth/register", "/api/auth/reset-password",
+        auth = path in BIOMETRIC_PATHS or path in ("/api/auth/login", "/api/auth/register", "/api/auth/reset-password",
                         "/api/account/password", "/api/account/email")
         devices = path in ("/api/devices/sync", "/api/devices")
         if auth or devices or path == "/api/auth/send-code":
@@ -457,7 +487,72 @@ class Handler(BaseHTTPRequestHandler):
                 DB.commit()
         return self._json(200, {"ok": True, "devices": list_devices(user["id"])})
 
+    def _biometric(self, path, body):
+        # No account identifier lookup without a verified installation proof.
+        device = self.proof
+        if not device:
+            return self._json(403, {"error": "请在已绑定的手机上验证"})
+        if path == "/api/account/biometric":
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "请重新登录"})
+            public = str(body.get("publicKey", ""))
+            if public:
+                if not verify_password(str(body.get("password", "")), user["pw_salt"], user["pw_hash"]):
+                    return self._json(400, {"error": "当前密码不正确"})
+                if not recovery_signature(public, body, "Airhandup/enroll/v1\n" + user["username"]):
+                    return self._json(403, {"error": "生物验证失败"})
+            with _db_lock, DB:
+                current = self._user()
+                if not current or current["pw_hash"] != user["pw_hash"]:
+                    return self._json(401, {"error": "请重新登录"})
+                if public:
+                    DB.execute("INSERT OR REPLACE INTO recovery_keys(device,user_id,public_key) VALUES(?,?,?)",
+                               (device, user["id"], public))
+                elif body.get("disable") is True:
+                    DB.execute("DELETE FROM recovery_keys WHERE user_id=? AND device=?", (user["id"], device))
+                else:
+                    return self._json(400, {"error": "请求格式错误"})
+            return self._json(200, {"ok": True})
+
+        username = str(body.get("username", "")).strip()
+        unavailable = {"error": "请先在这台手机上开启生物验证"}
+        with _db_lock, DB:
+            row = DB.execute(
+                "SELECT k.*,u.username FROM recovery_keys k JOIN users u ON k.user_id=u.id "
+                "WHERE k.device=? AND u.username=?", (device, username),
+            ).fetchone()
+            if not row:
+                return self._json(403, unavailable)
+            if path == "/api/auth/biometric/challenge":
+                nonce = secrets.token_hex(32)
+                DB.execute("UPDATE recovery_keys SET nonce=?,expires_at=? WHERE device=?",
+                           (nonce, int(time.time()) + 120, device))
+                return self._json(200, {"challenge": nonce, "username": row["username"]})
+
+        new_pw = str(body.get("newPassword", ""))
+        ok, reason = validate_password(new_pw)
+        if not ok:
+            return self._json(400, {"error": reason})
+        nonce = row["nonce"]
+        message = f"Airhandup/reset/v1\n{row['username']}\n{nonce}\n{digest(new_pw.encode())}"
+        invalid = {"error": "验证已失效，请重新验证"}
+        if not nonce or row["expires_at"] <= time.time() or not recovery_signature(row["public_key"], body, message):
+            return self._json(403, invalid)
+        salt, pw_hash = hash_password(new_pw)
+        with _db_lock, DB:
+            # Consume atomically, including when the user has changed the password in another session.
+            if not DB.execute("DELETE FROM recovery_keys WHERE device=? AND user_id=? AND nonce=? AND expires_at>?",
+                              (device, row["user_id"], nonce, int(time.time()))).rowcount:
+                return self._json(403, invalid)
+            DB.execute("UPDATE users SET pw_salt=?,pw_hash=? WHERE id=?", (salt, pw_hash, row["user_id"]))
+            DB.execute("DELETE FROM sessions WHERE user_id=?", (row["user_id"],))
+            DB.execute("DELETE FROM email_codes WHERE email=(SELECT email FROM users WHERE id=?)", (row["user_id"],))
+        return self._json(200, {"ok": True})
+
     def _post(self, path, body) -> None:
+        if path in BIOMETRIC_PATHS:
+            return self._biometric(path, body)
         if path == "/api/auth/register":
             username = str(body.get("username", "")).strip()
             password = str(body.get("password", ""))

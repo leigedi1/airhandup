@@ -1,5 +1,7 @@
 package app.airhand.android.ui.session
 
+import app.airhand.android.R
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -377,10 +379,10 @@ internal fun UuSessionMenu(
                                         ) {
                                             Icon(Icons.Outlined.VisibilityOff, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
-                                            Text("隐藏系统鼠标", color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Text(androidx.compose.ui.res.stringResource(R.string.hide_system_pointer), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                                             Switch(
-                                                checked = !settings.localCursor,
-                                                onCheckedChange = { off -> app.updateSettings { it.copy(localCursor = !off) } },
+                                                checked = settings.hideSystemPointer,
+                                                onCheckedChange = { off -> app.updateSettings { it.copy(hideSystemPointer = off) } },
                                             )
                                         }
                                     } else {

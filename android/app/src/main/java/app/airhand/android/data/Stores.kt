@@ -185,6 +185,8 @@ data class Settings(
     val mouseButtonScale: Float = 1.0f,
     val showSelfDevice: Boolean = false,
     val keysBarExpanded: Boolean = true,
+    val barKeys: List<String> = BarKeys.defaults,
+    val hideSystemPointer: Boolean = false,
 ) {
     fun quality(effective: Codec = Codec.fromWire(codec) ?: Codec.H264) =
         Quality(fps, kbps, maxShort, adaptive, effective)
@@ -247,6 +249,8 @@ data class Settings(
         .put("mouseButtonScale", mouseButtonScale.toDouble())
         .put("showSelfDevice", showSelfDevice)
         .put("keysBarExpanded", keysBarExpanded)
+        .put("barKeys", JSONArray(barKeys))
+        .put("hideSystemPointer", hideSystemPointer)
         .put("preferExtension", preferExtension)
 
     companion object {
@@ -322,6 +326,8 @@ data class Settings(
                 mouseButtonScale = o.optDouble("mouseButtonScale", d.mouseButtonScale.toDouble()).toFloat().coerceIn(0.6f, 1.6f),
                 showSelfDevice = o.optBoolean("showSelfDevice", d.showSelfDevice),
                 keysBarExpanded = o.optBoolean("keysBarExpanded", d.keysBarExpanded),
+                barKeys = BarKeys.parse(o.optJSONArray("barKeys")),
+                hideSystemPointer = o.optBoolean("hideSystemPointer", d.hideSystemPointer),
                 preferExtension = o.optBoolean("preferExtension", d.preferExtension),
             )
         }
