@@ -106,7 +106,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val UuBlue = Color(0xFF1677FF)
-private val UuBarBg = Color(0xE60B0D12)
+private val UuBarBg = Color(0x990B0D12)
 private val UuDrawerBg = Color(0xEC1B1F27)
 private val UuCardBg = Color(0xFF2B303A)
 private val UuTextSub = Color(0xFFB4BDCB)
@@ -132,7 +132,7 @@ private val UuDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF374151),
 )
 
-/** 手机端右侧常驻工具栏（对标图一：操作 / 键盘 / 显示桌面 / 展示所有窗口） */
+/** 竖排四按钮。各自保留触控区域，空白处不遮挡桌面。 */
 @Composable
 internal fun UuPhoneSideBar(
     onOpenMenu: () -> Unit,
@@ -141,42 +141,32 @@ internal fun UuPhoneSideBar(
     onShowWindows: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier
-            .width(76.dp)
-            .fillMaxHeight()
-            .background(UuBarBg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.SpaceEvenly,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    BoxWithConstraints(
+        modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 4.dp),
+        contentAlignment = Alignment.CenterEnd,
     ) {
-        UuBarAction(Icons.Outlined.Tune, "操作", onOpenMenu)
-        UuBarAction(Icons.Outlined.Keyboard, "键盘", onKeyboard)
-        UuBarAction(Icons.Outlined.DesktopWindows, "显示桌面", onShowDesktop)
-        UuBarAction(Icons.Outlined.GridView, "展示所有\n窗口", onShowWindows)
-    }
-}
-
-@Composable
-private fun UuBarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(icon, null, tint = Color(0xFFE5E7EB), modifier = Modifier.size(22.dp))
-        Text(
-            label,
-            color = Color(0xFFD1D5DB),
-            fontSize = 10.5.sp,
-            lineHeight = 13.sp,
-            textAlign = TextAlign.Center,
-        )
+        val compact = maxHeight < 224.dp
+        Column(
+            Modifier.width(if (compact) 44.dp else 52.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            @Composable fun action(icon: ImageVector, label: String, click: () -> Unit) {
+                Column(
+                    Modifier.fillMaxWidth().height(if (compact) 40.dp else 50.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(UuBarBg).clickable(onClick = click),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(icon, if (compact) label else null, tint = Color.White, modifier = Modifier.size(21.dp))
+                    if (!compact) Text(label, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                }
+            }
+            action(Icons.Outlined.Tune, "操作", onOpenMenu)
+            action(Icons.Outlined.Keyboard, "键盘", onKeyboard)
+            action(Icons.Outlined.DesktopWindows, "显示桌面", onShowDesktop)
+            action(Icons.Outlined.GridView, "任务视图", onShowWindows)
+        }
     }
 }
 

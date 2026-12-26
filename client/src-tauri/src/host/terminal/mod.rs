@@ -16,6 +16,8 @@
 mod conpty;
 #[cfg(windows)]
 pub mod helper;
+#[cfg(windows)]
+pub mod quick_apps;
 #[cfg(unix)]
 mod unix;
 
@@ -104,6 +106,11 @@ fn configured_shell() -> Option<String> {
 struct DesktopShells;
 
 impl Shells for DesktopShells {
+    #[cfg(windows)]
+    fn quick_apps(&self, launch: Option<String>) -> Option<Vec<(String,String,String)>> {
+        quick_apps::request(launch)
+    }
+
     fn spawn(&self, size: TermSize) -> Result<Pty, SpawnError> {
         // 会话进来之后本机用户才关掉的：会话马上就要结束了，不再开新的
         if !allowed() {

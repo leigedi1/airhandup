@@ -842,4 +842,6 @@
     <string name="account_error">操作失败，请重试</string>
     <string name="account_sync_ok">设备已同步</string>
     <string name="account_email_empty">尚未绑定邮箱</string>
+    <string name="quick_apps">快速启动</string>
+    <string name="quick_enter">启动应用后自动进入桌面</string>
 </resources>

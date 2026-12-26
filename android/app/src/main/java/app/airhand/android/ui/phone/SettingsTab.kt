@@ -3,6 +3,14 @@ package app.airhand.android.ui.phone
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
@@ -12,7 +20,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,13 +70,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -93,7 +97,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.airhand.android.AirhandApp
@@ -148,7 +151,6 @@ internal enum class SettingsCategory(val label: Int) {
     GENERAL(R.string.settings_general),
     VIDEO(R.string.settings_media),
     INPUT(R.string.settings_input),
-    TERMINAL(R.string.terminal),
     NETWORK_DEVICE(R.string.settings_network),
     ABOUT(R.string.settings_about),
 }
@@ -203,6 +205,14 @@ internal fun SettingsTab(
             Item(Icons.Outlined.AccountCircle, account.user?.username ?: stringResource(R.string.account_login),
                 account.user?.email.orEmpty()) {
                 dialog = "account"
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.GENERAL, R.string.quick_apps, R.string.quick_enter,
+            keywords = "应用 启动 自动 进入桌面 快捷方式 quick launch",
+        ) {
+            Toggle(Icons.Outlined.Apps, stringResource(R.string.quick_enter), "", s.quickEnter) { enabled ->
+                app.updateSettings { it.copy(quickEnter = enabled) }
             }
         },
         SettingsGroup(
@@ -356,7 +366,7 @@ internal fun SettingsTab(
             )
         },
         SettingsGroup(
-            SettingsCategory.TERMINAL, R.string.terminal,
+            SettingsCategory.INPUT, R.string.terminal,
             R.string.terminal_font_size, R.string.terminal_auto_keyboard, R.string.terminal_haptics,
             keywords = "字体 振动 font",
         ) {
@@ -384,7 +394,7 @@ internal fun SettingsTab(
                 app.updateSettings { it.copy(terminalHaptics = v) }
             }
         },
-        SettingsGroup(SettingsCategory.TERMINAL, R.string.menu_help, R.string.terminal_help) {
+        SettingsGroup(SettingsCategory.INPUT, R.string.menu_help, R.string.terminal_help) {
             Text(stringResource(R.string.terminal_help), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
         },
         SettingsGroup(
@@ -488,7 +498,14 @@ internal fun SettingsTab(
             ) { dialog = "crashLog" }
         },
     )
-    val results = groups.filter { if (query.isBlank()) it.page == category else it.matches(ctx, query) }
+    val pages = SettingsCategory.entries
+    val pager = rememberPagerState(initialPage = category.ordinal) { pages.size }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { onCategory(pages[it]) }
+    }
+    LaunchedEffect(category) {
+        if (!pager.isScrollInProgress && category.ordinal != pager.currentPage) pager.scrollToPage(category.ordinal)
+    }
     fun clearSearch() {
         search = ""
         focus.clearFocus()
@@ -515,27 +532,18 @@ internal fun SettingsTab(
                 unfocusedIndicatorColor = Color.Transparent,
             ),
         )
-        if (query.isEmpty()) SettingsTabs(category, onCategory)
-        key(category, query) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                if (results.isEmpty()) Text(
-                    stringResource(R.string.settings_no_results), Modifier.padding(24.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                for (group in results) {
-                    val title = stringResource(group.title)
-                    val page = stringResource(group.page.label)
-                    if (title != page || query.isNotEmpty()) {
-                        SectionTitle(if (query.isEmpty() || page == title) title else "$page  ›  $title")
-                    } else Spacer(Modifier.height(14.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Column(Modifier.padding(vertical = 8.dp)) { group.content() }
-                    }
-                }
+        if (query.isNotBlank()) {
+            key(query) { SettingsList(groups.filter { it.matches(ctx, query) }, searching = true) }
+        } else {
+            HorizontalPager(
+                state = pager, modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) { index ->
+                SettingsList(groups.filter { it.page == pages[index] }, searching = false)
+            }
+            SettingsTabs(pages[pager.currentPage]) { target ->
+                focus.clearFocus()
+                scope.launch { pager.animateScrollToPage(target.ordinal) }
             }
         }
     }
@@ -731,23 +739,55 @@ internal fun SettingsTab(
 }
 
 @Composable
-private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
-    val labels = SettingsCategory.entries.map { stringResource(it.label) }
-    val style = MaterialTheme.typography.labelLarge
-    val measurer = rememberTextMeasurer()
-    val tabs = @Composable {
-        SettingsCategory.entries.forEach { page ->
-            Tab(selected = page == category, onClick = { onCategory(page) }) {
-                Text(labels[page.ordinal], Modifier.padding(vertical = 15.dp), style = style)
+private fun SettingsList(groups: List<SettingsGroup>, searching: Boolean) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        if (groups.isEmpty()) Text(
+            stringResource(R.string.settings_no_results), Modifier.padding(24.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        for (group in groups) {
+            val title = stringResource(group.title)
+            val page = stringResource(group.page.label)
+            if (title != page || searching) {
+                SectionTitle(if (!searching || page == title) title else "$page  ›  $title")
+            } else Spacer(Modifier.height(14.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(Modifier.padding(vertical = 8.dp)) { group.content() }
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val widest = labels.maxOf { measurer.measure(it, style).size.width }
-        if (widest + with(LocalDensity.current) { 8.dp.roundToPx() } > constraints.maxWidth / labels.size) {
-            ScrollableTabRow(selectedTabIndex = category.ordinal, edgePadding = 0.dp, tabs = tabs)
-        } else {
-            TabRow(selectedTabIndex = category.ordinal, tabs = tabs)
+}
+
+@Composable
+private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(26.dp),
+    ) {
+        Row(Modifier.padding(4.dp)) {
+            SettingsCategory.entries.forEach { page ->
+                val selected = category == page
+                Surface(
+                    selected = selected, onClick = { onCategory(page) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (selected) colors.primary else Color.Transparent,
+                    contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center,
+                    ) {
+                        Text(stringResource(page.label), style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }

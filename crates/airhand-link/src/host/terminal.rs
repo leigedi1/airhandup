@@ -47,6 +47,11 @@ const FULL_RETRY: Duration = Duration::from_millis(20);
 
 /// 平台开终端用的（桌面版：伪终端 + 登录的用户的 shell）
 pub trait Shells: Send + Sync + 'static {
+    /// 在已配对的终端会话里查询或启动本机登记的应用，不开 shell。
+    fn quick_apps(&self, _launch: Option<String>) -> Option<Vec<(String, String, String)>> {
+        None
+    }
+
     /// 开一个 `size` 大小的终端，跑登录的用户的 shell。在阻塞的线程上调用（可以慢）
     fn spawn(&self, size: TermSize) -> Result<Pty, SpawnError>;
 }
@@ -615,6 +620,37 @@ impl SessionTerms {
                 }
             }
             TermRequest::DetachAll => self.detach_all(),
+            TermRequest::QuickApps { launch } => {
+                if self.epoch != self.host.epoch.load(Ordering::SeqCst) {
+                    return;
+                }
+                let shells = self.host.shells.clone();
+                let result = tokio::task::spawn_blocking(move || shells.quick_apps(launch))
+                    .await
+                    .ok()
+                    .flatten();
+                let ok = result.is_some();
+                // 控制消息上限为 64 KiB。每个应用最多 7 KiB（含 PNG）。
+                let apps = result.unwrap_or_default();
+                for chunk in apps.chunks(8).chain(std::iter::once(&[][..])) {
+                    let msg = HostMsg::Terminal(Some(TermEvent::QuickApps {
+                        apps: chunk.to_vec(),
+                        done: chunk.is_empty(),
+                        ok,
+                    }));
+                    let mut retries = 0;
+                    loop {
+                        match self.out.send(&msg) {
+                            Ok(()) => break,
+                            Err(SendError::Full) if retries < 100 => {
+                                retries += 1;
+                                tokio::time::sleep(FULL_RETRY).await;
+                            }
+                            Err(_) => return,
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -990,6 +1026,40 @@ mod tests {
                 rows: 30,
             },
             resume: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn quick_apps_split_icons_and_acknowledge_only_known_ids_without_opening_a_shell() {
+        struct Catalog;
+        impl Shells for Catalog {
+            fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
+                panic!("unexpected shell");
+            }
+            fn quick_apps(&self, launch: Option<String>) -> Option<Vec<(String, String, String)>> {
+                match launch.as_deref() {
+                    None => Some((0..9).map(|i| {
+                        (format!("{i:064x}"), "a".repeat(512), "b".repeat(6400))
+                    }).collect()),
+                    Some("known") => Some(vec![]),
+                    _ => None,
+                }
+            }
+        }
+        let host = TermHost::new(Arc::new(Catalog));
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut terms = host.session(KEY, 1, out);
+        terms.handle(TermRequest::QuickApps { launch: None }).await;
+        let mut counts = Vec::new();
+        for msg in events(&mut rx) {
+            let TermEvent::QuickApps { apps, done, ok } = msg else { panic!() };
+            assert!(ok);
+            counts.push((apps.len(), done));
+        }
+        assert_eq!(counts, [(8, false), (1, false), (0, true)]);
+        for (id, ok) in [("known", true), ("unknown", false)] {
+            terms.handle(TermRequest::QuickApps { launch: Some(id.into()) }).await;
+            assert_eq!(events(&mut rx), [TermEvent::QuickApps { apps: vec![], done: true, ok }]);
         }
     }
 

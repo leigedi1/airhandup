@@ -430,7 +430,7 @@ fun PhoneSession(
                         })
                     }
                 } else if (!menu) {
-                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                    Box(Modifier.align(Alignment.CenterEnd)) {
                         UuPhoneSideBar(
                             onOpenMenu = {
                                 view.gestures.cancel()

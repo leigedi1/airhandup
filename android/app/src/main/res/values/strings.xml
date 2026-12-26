@@ -851,4 +851,6 @@
     <string name="account_error">Please try again later</string>
     <string name="account_sync_ok">Devices synced</string>
     <string name="account_email_empty">No email linked</string>
+    <string name="quick_apps">Quick launch</string>
+    <string name="quick_enter">Open desktop after launch</string>
 </resources>

@@ -741,6 +741,8 @@ mod tests {
             key: [1; 32],
             name: "ctl".into(),
             os: "test".into(),
+            takeover_account: None,
+            kick_others: false,
             safety: "000-000".into(),
             admission,
             settings: QualitySettings::default(),
@@ -918,6 +920,7 @@ mod tests {
                 ip: "127.0.0.1".parse().unwrap(),
             },
             kick: kick.subscribe(),
+            takeover: tokio::sync::broadcast::channel(4).0,
             direct: None,
             file_limit: None,
         };

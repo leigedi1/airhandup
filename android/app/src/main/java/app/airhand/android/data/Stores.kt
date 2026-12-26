@@ -169,6 +169,7 @@ data class Settings(
     val checkUpdates: Boolean = true,
     /** 远程终端的字号（终端页面的 CSS 像素，[TERMINAL_FONT_MIN]..[TERMINAL_FONT_MAX]）：双指缩放、菜单里改，所有终端共用 */
     val terminalFont: Int = TERMINAL_FONT_DEFAULT,
+    val quickEnter: Boolean = true,
     val terminalAutoKeyboard: Boolean = false,
     val terminalHaptics: Boolean = true,
     /** 仅用于首页输入、粘贴控制码的连接偏好。保留旧版的三个 JSON 字段。 */
@@ -232,6 +233,7 @@ data class Settings(
         .put("updateChannel", updateChannel.id)
         .put("updateProxy", updateProxy)
         .put("checkUpdates", checkUpdates)
+        .put("quickEnter", quickEnter)
         .put("terminalFont", terminalFont)
         .put("terminalAutoKeyboard", terminalAutoKeyboard)
         .put("terminalHaptics", terminalHaptics)
@@ -307,6 +309,7 @@ data class Settings(
                 checkUpdates = o.optBoolean("checkUpdates", d.checkUpdates),
                 terminalFont = o.optInt("terminalFont", d.terminalFont)
                     .takeIf { it in TERMINAL_FONT_MIN..TERMINAL_FONT_MAX } ?: d.terminalFont,
+                quickEnter = o.optBoolean("quickEnter", d.quickEnter),
                 terminalAutoKeyboard = o.optBoolean("terminalAutoKeyboard", d.terminalAutoKeyboard),
                 terminalHaptics = o.optBoolean("terminalHaptics", d.terminalHaptics),
                 preferTerminal = o.optBoolean("preferTerminal", d.preferTerminal),

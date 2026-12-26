@@ -91,6 +91,29 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun resetIgnoresOldBuildsButFindsSameVersionWithHigherCode() {
+        val list = JSONArray()
+        fun add(tag: String, version: String, code: Int) {
+            val row = release(tag, false)
+            val name = "Airhandup_${version}_android.apk"
+            row.getJSONArray("assets").getJSONObject(1).put("name", name)
+                .put("label", "Android (versionCode=$code)")
+                .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/$name")
+            list.put(row)
+        }
+        fun result() = UpdateCheck.check("leigedi1/airhandup", UpdateChannel.STABLE, v("1.0.12"), "", "") { _, _ ->
+            list.toString().replace(repo, "leigedi1/airhandup")
+        }
+        val current = app.airhand.android.BuildConfig.VERSION_CODE
+        add("v1.0.12", "1.0.11", 1001101)
+        add("v1.0.11", "1.0.10", 1001100)
+        add("v1.0.13", "1.0.12", current)
+        assertNull(result())
+        add("v1.0.14", "1.0.12", current + 1)
+        assertEquals(current + 1, result()?.versionCode)
+    }
+
+    @Test
     fun versions() {
         assertTrue(v("0.4.1") > v("0.4.1-rc.10"))
         assertTrue(v("0.4.1-rc.10") > v("0.4.1-rc.9"))

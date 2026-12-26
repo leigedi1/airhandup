@@ -262,6 +262,13 @@ object UpdateCheck {
             val page = releases.optJSONObject(0)?.optString("html_url").orEmpty()
             val canonical = officialPage.matchEntire(page)?.groupValues?.get(1)
                 ?: throw IOException("unexpected GitHub release page")
+            // v1.0.11 和 v1.0.12 联合发布使用了重置前的七位 VC。
+            // 只排除这两条历史记录，后续同名版本仍只比较 APK 的 versionCode。
+            for (i in releases.length() - 1 downTo 0) {
+                when (releases.optJSONObject(i)?.optString("tag_name")) {
+                    "v1.0.11", "v1.0.12" -> releases.remove(i)
+                }
+            }
             return pick(releases, channel, current, canonical)
         }
         val api = "${proxy}https://api.github.com/repos/$repo/releases"

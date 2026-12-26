@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -426,6 +427,12 @@ internal fun UuDeviceDetailScreen(
                     }
                     UuQuickAction(Icons.Outlined.Apps, "更多") { menuOpen = true }
                 }
+            }
+        }
+
+        if (os == OsKind.WINDOWS) {
+            key(device.id, device.hostKey) {
+                QuickLaunch(device, connecting || waiting) { onConnect(Mode.CONTROL) }
             }
         }
 

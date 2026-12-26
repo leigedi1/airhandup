@@ -162,6 +162,9 @@ pub fn cli() -> Option<i32> {
             crate::host::virtual_display::device::uninstall()
         }
         // 标准输出是终端的输出：日志只写到 Windows 调试输出
+        "--quick-apps" => {
+            return Some(crate::host::terminal::quick_apps::helper_main());
+        }
         "--terminal" => {
             init_debug_logging();
             return Some(crate::host::terminal::helper::helper_main(&args[1..]));

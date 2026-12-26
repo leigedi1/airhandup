@@ -152,6 +152,12 @@ pub enum TermRequest {
     /// 控制端即将断开，提前放开本会话所有终端（不必等连接超时）
     #[n(5)]
     DetachAll,
+    /// 仅接受本机应用目录中的不透明 ID。None 请求列表。
+    #[n(6)]
+    QuickApps {
+        #[n(0)]
+        launch: Option<String>,
+    },
 }
 
 impl TermRequest {
@@ -163,7 +169,7 @@ impl TermRequest {
             | TermRequest::Resize { id, .. }
             | TermRequest::Ack { id, .. }
             | TermRequest::Close { id } => Some(*id),
-            TermRequest::DetachAll => None,
+            TermRequest::DetachAll | TermRequest::QuickApps { .. } => None,
         }
     }
 }
@@ -222,6 +228,15 @@ pub enum TermEvent {
         #[n(0)]
         terminals: Vec<AvailableTerm>,
     },
+    #[n(5)]
+    QuickApps {
+        #[n(0)]
+        apps: Vec<(String, String, String)>,
+        #[n(1)]
+        done: bool,
+        #[n(2)]
+        ok: bool,
+    },
 }
 
 open_enum! {
@@ -273,6 +288,7 @@ mod tests {
             },
             TermRequest::Ack { id: 1, offset: 99 },
             TermRequest::Close { id: 1 },
+            TermRequest::QuickApps { launch: None },
             TermRequest::DetachAll,
         ];
         for r in reqs {
@@ -287,6 +303,11 @@ mod tests {
                 resumed: false,
                 number: Some(1),
                 replay: Some(0),
+            },
+            TermEvent::QuickApps {
+                apps: vec![("id".into(), "应用".into(), "".into())],
+                done: true,
+                ok: true,
             },
             TermEvent::Available {
                 terminals: vec![AvailableTerm {

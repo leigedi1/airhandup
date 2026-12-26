@@ -396,7 +396,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 
     val isUuHome = settings.homeUiStyle == SessionUiStyle.UU
-    val selectedDevice = if (isUuHome && selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
+    val selectedDevice = if (selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
 
     AnimatedContent(
         targetState = selectedDevice,
@@ -723,6 +723,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     waiting = waitingCode == d.code || d.code in waitingTerminals,
                     error = if (errorCode == d.code && code != d.code) visibleError else null,
                     onConnect = { mode -> go(d.code, mode) },
+                    onQuick = { selectedDeviceId = d.id },
                     onAction = { confirming = d to it },
                     onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
                     onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
@@ -1096,6 +1097,7 @@ private fun DeviceRow(
     waiting: Boolean,
     error: String?,
     onConnect: (Mode?) -> Unit,
+    onQuick: () -> Unit,
     onAction: (DeviceAction) -> Unit,
     onAutoPrivacy: (Boolean) -> Unit,
     onAutoHostMute: (Boolean) -> Unit,
@@ -1186,6 +1188,7 @@ private fun DeviceRow(
 
                     if (os != OsKind.IOS) item(R.string.control, Icons.Outlined.Computer) { onConnect(Mode.CONTROL) }
                     item(R.string.view_only, Icons.Outlined.Visibility) { onConnect(Mode.VIEW_ONLY) }
+                    if (os == OsKind.WINDOWS) item(R.string.quick_apps, Icons.Outlined.DesktopWindows, click = onQuick)
                     if (os.isComputer) item(R.string.terminal_open, Icons.Outlined.Terminal) { onConnect(null) }
                     if (os == OsKind.WINDOWS || os == OsKind.MAC) {
                         item(R.string.extension_mode, ImageVector.vectorResource(R.drawable.ic_extension)) { onConnect(Mode.EXTENSION) }
