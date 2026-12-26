@@ -217,15 +217,15 @@ object Messages {
         UpdateState.UpToDate -> ctx.getString(R.string.update_up_to_date, Updater.CURRENT.toString())
         is UpdateState.Available -> ctx.getString(
             if (s.release.prerelease) R.string.update_available_pre else R.string.update_available,
-            s.release.version,
+            s.release.displayVersion,
         )
         is UpdateState.Downloading -> ctx.getString(
             R.string.update_downloading,
-            s.release.version,
+            s.release.displayVersion,
             if (s.total > 0) (s.received * 100 / s.total).toInt().coerceIn(0, 100) else 0,
         )
-        is UpdateState.Installing -> ctx.getString(R.string.update_installing, s.release.version)
-        is UpdateState.Failed -> s.release?.let { ctx.getString(R.string.update_failed_install, it.version, updateProblem(ctx, s.problem)) }
+        is UpdateState.Installing -> ctx.getString(R.string.update_installing, s.release.displayVersion)
+        is UpdateState.Failed -> s.release?.let { ctx.getString(R.string.update_failed_install, it.displayVersion, updateProblem(ctx, s.problem)) }
             ?: ctx.getString(R.string.update_failed_check, updateProblem(ctx, s.problem))
     }
 

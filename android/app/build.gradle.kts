@@ -9,7 +9,7 @@ val appVersion = "1.0.10"
 /**
  * 独立于桌面端版本号，保持严格递增（高于旧版 1.0.1 的 1000199）以便直接覆盖升级。
  */
-val appVersionCode: Int = 1_001_099
+val appVersionCode: Int = 1_001_100
 
 /** 从仓库根目录 .env（git-ignored）读取默认值，避免把服务器地址写进受跟踪文件 */
 val rootEnv: Map<String, String> by lazy {
@@ -47,7 +47,7 @@ run {
 
 // 自动更新从哪个 GitHub 仓库的 Releases 取新版本（owner/repo，见 core/Update.kt）。发布流程设成仓库自己；
 // 没有设置时不检查更新：发布的 APK 里编译进去的是发布者的中转服务器，自己部署服务器的不该被它替换
-val updateRepo = setting("airhand.updateRepo", "AIRHAND_UPDATE_REPO")?.trim() ?: "leigedi1/airhand"
+val updateRepo = setting("airhand.updateRepo", "AIRHAND_UPDATE_REPO")?.trim() ?: "leigedi1/airhandup"
 require(updateRepo.isEmpty() || Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(updateRepo)) {
     "AIRHAND_UPDATE_REPO must be a GitHub repository like sqlpxc/airhand, got $updateRepo"
 }

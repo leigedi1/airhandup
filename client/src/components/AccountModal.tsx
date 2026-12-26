@@ -13,7 +13,7 @@ import {
   validUsername,
 } from "../lib/account";
 import { syncAccountDevices } from "../lib/actions";
-import { IconCheck, IconClose, IconWarn } from "./Icons";
+import { IconAccount, IconArrowRight, IconCheck, IconClose, IconEye, IconLock, IconWarn } from "./Icons";
 import { Logo } from "./Logo";
 
 type Tab = "login" | "register" | "reset";
@@ -25,7 +25,6 @@ function PasswordHints({ value }: { value: string }) {
       <span className={c.lengthOk ? "ok" : ""}>8~32 位</span>
       <span className={c.hasUpper ? "ok" : ""}>含大写字母</span>
       <span className={c.hasLower ? "ok" : ""}>含小写字母</span>
-      <span className="opt">特殊符号可选</span>
     </div>
   );
 }
@@ -42,12 +41,20 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPassword("");
+      setNewPassword("");
+      setCode("");
+      setVisible(false);
+      setTab("login");
+      return;
+    }
     setMsg(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") accountStore.closeModal();
@@ -65,6 +72,14 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
   if (!open || user) return null;
 
   const close = () => accountStore.closeModal();
+  function switchTab(next: Tab) {
+    setVisible(false);
+    setPassword("");
+    setNewPassword("");
+    setCode("");
+    setMsg(null);
+    setTab(next);
+  }
   const triggerSync = () => {
     if (onSync) onSync();
     else void syncAccountDevices().catch(() => {});
@@ -98,7 +113,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
       return;
     }
     if (!validatePassword(password).ok) {
-      setMsg({ kind: "error", text: "密码需为 8~32 位，且同时包含大写和小写字母" });
+      setMsg({ kind: "error", text: "密码需为 8–32 位，包含大小写字母" });
       return;
     }
     if (email.trim() && !validEmail(email)) {
@@ -128,7 +143,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
     try {
       const cd = await sendEmailCode(email, "reset");
       setCooldown(cd);
-      setMsg({ kind: "ok", text: "验证码已发送到邮箱，请注意查收" });
+      setMsg({ kind: "ok", text: "如已绑定，请查收验证码" });
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -148,7 +163,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
       return;
     }
     if (!validatePassword(newPassword).ok) {
-      setMsg({ kind: "error", text: "新密码需为 8~32 位，且同时包含大写和小写字母" });
+      setMsg({ kind: "error", text: "新密码需为 8–32 位，包含大小写字母" });
       return;
     }
     setBusy(true);
@@ -157,7 +172,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
       setCode("");
       setNewPassword("");
       setTab("login");
-      setMsg({ kind: "ok", text: "密码已重置，请使用新密码登录" });
+      setMsg({ kind: "ok", text: "密码已重置，请重新登录" });
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -167,23 +182,22 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
 
   return (
     <div className="uu-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="uu-modal uu-auth-card" role="dialog" aria-modal="true" aria-label="登录 Airhandup">
+      <div className="uu-modal uu-auth-card" role="dialog" aria-modal="true" aria-labelledby="account-heading">
         <button type="button" className="uu-auth-close" aria-label="关闭" onClick={close}>
           <IconClose size={16} />
         </button>
 
         <div className="uu-auth-brand">
-          <Logo size={28} />
-          <div className="uu-auth-heading">
+          <Logo size={44} />
+          <div className="uu-auth-heading" id="account-heading">
             {tab === "login" ? "登录 Airhandup" : tab === "register" ? "创建账户" : "找回密码"}
           </div>
-          <div className="uu-auth-sub">登录后自动同步你的全部设备</div>
         </div>
 
         {!ACCOUNT_URL && (
           <div className="uu-modal-msg error">
             <IconWarn size={14} />
-            <span>未配置账户服务器地址（AIRHAND_ACCOUNT_URL）</span>
+            <span>账户服务未配置</span>
           </div>
         )}
 
@@ -196,25 +210,29 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
 
         {tab === "login" && (
           <form className="uu-modal-form" onSubmit={(e) => void handleLogin(e)}>
-            <input
-              type="text"
-              placeholder="用户名或已绑定邮箱"
-              value={account}
-              onChange={(e) => setAccount(e.target.value)}
-              autoFocus
-            />
-            <input
-              type="password"
-              placeholder="密码"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button type="submit" className="uu-modal-submit" disabled={busy || !ACCOUNT_URL}>
-              {busy ? "登录中…" : "登录"}
-            </button>
+            <label htmlFor="login-account">账号</label>
+            <div className="uu-auth-field">
+              <IconAccount />
+              <input id="login-account" type="text" placeholder="用户名或邮箱" autoComplete="username"
+                value={account} onChange={(e) => setAccount(e.target.value)} autoFocus required />
+            </div>
             <div className="uu-auth-links">
-              <button type="button" onClick={() => { setTab("register"); setMsg(null); }}>注册新账号</button>
-              <button type="button" onClick={() => { setTab("reset"); setMsg(null); }}>忘记密码？</button>
+              <label htmlFor="login-password">密码</label>
+              <button type="button" disabled={busy} onClick={() => switchTab("reset")}>忘记密码？</button>
+            </div>
+            <div className="uu-auth-field">
+              <IconLock />
+              <input id="login-password" type={visible ? "text" : "password"} placeholder="输入密码"
+                autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <button type="button" aria-label={visible ? "隐藏密码" : "显示密码"} aria-pressed={visible}
+                onClick={() => setVisible(!visible)}><IconEye /></button>
+            </div>
+            <button type="submit" className="uu-modal-submit" disabled={busy || !ACCOUNT_URL || !account.trim() || !password}>
+              {busy ? "登录中…" : <>登录 <IconArrowRight size={17} /></>}
+            </button>
+            <div className="uu-auth-links center">
+              <span>还没有账号？</span>
+              <button type="button" disabled={busy} onClick={() => switchTab("register")}>创建账户</button>
             </div>
           </form>
         )}
@@ -230,13 +248,13 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
             />
             <input
               type="email"
-              placeholder="绑定邮箱（可选，用于找回密码）"
+              placeholder="邮箱（选填）"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
             <input
               type="password"
-              placeholder="设置密码"
+              placeholder="设置密码" autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.currentTarget.value)}
             />
@@ -245,7 +263,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
               {busy ? "注册中…" : "注册并登录"}
             </button>
             <div className="uu-auth-links center">
-              <button type="button" onClick={() => { setTab("login"); setMsg(null); }}>已有账号？返回登录</button>
+              <button type="button" disabled={busy} onClick={() => switchTab("login")}>返回登录</button>
             </div>
           </form>
         )}
@@ -263,7 +281,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
               <button
                 type="button"
                 className="uu-relay-paste"
-                disabled={busy || cooldown > 0}
+                disabled={busy || !smtp || cooldown > 0}
                 onClick={() => void handleSendCode()}
               >
                 {cooldown > 0 ? `${cooldown}s` : "发验证码"}
@@ -271,18 +289,18 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
             </div>
             {!smtp && (
               <div className="uu-modal-note">
-                管理员尚未配置发信邮箱（SMTP），配置后即可发送验证码。
+                暂时无法发送验证码。
               </div>
             )}
             <input
               type="text"
-              placeholder="6 位邮箱验证码"
+              placeholder="6 位邮箱验证码" autoComplete="one-time-code" inputMode="numeric" maxLength={6}
               value={code}
               onChange={(e) => setCode(e.target.value)}
             />
             <input
               type="password"
-              placeholder="新密码"
+              placeholder="新密码" autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.currentTarget.value)}
             />
@@ -291,7 +309,7 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
               {busy ? "提交中…" : "重置密码"}
             </button>
             <div className="uu-auth-links center">
-              <button type="button" onClick={() => { setTab("login"); setMsg(null); }}>返回登录</button>
+              <button type="button" disabled={busy} onClick={() => switchTab("login")}>返回登录</button>
             </div>
           </form>
         )}

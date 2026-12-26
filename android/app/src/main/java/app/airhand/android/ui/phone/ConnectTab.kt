@@ -454,18 +454,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ServerPill(server) { serverDetails = true }
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = { accountDialog = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp),
-                    ) {
-                        Text(
-                            accountState.user?.username ?: "登录",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
+                    AccountEntry(accountState.user?.username) { accountDialog = true }
                 }
             }
         }
@@ -810,9 +799,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
     takeoverPrompt?.let { (c, mode, extension) ->
         ConfirmDialog(
-            title = "对方设备已经被控制，是否接管？",
-            text = "点击“是，接管”将断开另一台设备的连接并由本机接管。",
-            confirm = "是，接管",
+            title = "接管这台设备？",
+            text = "接管后，另一台设备会断开连接。",
+            confirm = "接管",
             destructive = false,
             onDismiss = { takeoverPrompt = null },
             onConfirm = {

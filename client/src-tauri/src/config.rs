@@ -2049,6 +2049,7 @@ pub(crate) mod secret {
         Pairing,
         /// 控制台的身份密钥（Windows：用户的 DPAPI）
         ControllerKey,
+        Account,
     }
 
     #[cfg(windows)]
@@ -2057,6 +2058,7 @@ pub(crate) mod secret {
             Kind::HostKey => b"airhand host identity v1",
             Kind::Pairing => b"airhand pairing code v1",
             Kind::ControllerKey => b"airhand console identity v1",
+            Kind::Account => b"airhand account v1",
         }
     }
 

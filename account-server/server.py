@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight Airhand Account Server (Python 3.11 stdlib + SQLite WAL).
+"""Lightweight Airhand Account Server (Python 3.11 + cryptography + SQLite WAL).
 
 Features:
 - Register / Login (username or email) with scrypt password hashing
@@ -22,9 +22,10 @@ import ssl
 import threading
 import time
 from email.message import EmailMessage
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+
+from security import ALLOWED_ORIGINS, PROOF_ERRORS, PROOF_HEADERS, AccountServer, RateLimits, source_ip, verify_proof
 from typing import Any
-from urllib.parse import urlparse
 
 LISTEN = os.environ.get("ACCOUNT_LISTEN", "127.0.0.1:8795")
 DB_PATH = os.environ.get("ACCOUNT_DB", "/opt/airhand/account/account.db")
@@ -45,7 +46,13 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 UPPER_RE = re.compile(r"[A-Z]")
 LOWER_RE = re.compile(r"[a-z]")
 
-_db_lock = threading.Lock()
+_db_lock = threading.RLock()
+_limits = RateLimits()
+_hash_slots = threading.BoundedSemaphore(2)
+_sync_slots = threading.BoundedSemaphore(2)
+_code_key = secrets.token_bytes(32)
+_DUMMY_SALT = secrets.token_bytes(16)
+_DUMMY_HASH = secrets.token_bytes(32)
 
 
 def smtp_configured() -> bool:
@@ -60,6 +67,9 @@ def connect_db() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
+
+if __name__ == "__main__":
+    os.umask(0o077)
 
 DB = connect_db()
 
@@ -84,6 +94,13 @@ def init_db() -> None:
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS request_nonces (
+                fingerprint TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (fingerprint, nonce)
+            );
+            CREATE INDEX IF NOT EXISTS nonce_expiry ON request_nonces(expires_at);
             CREATE TABLE IF NOT EXISTS email_codes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL COLLATE NOCASE,
@@ -111,6 +128,13 @@ def init_db() -> None:
             DB.execute("ALTER TABLE devices ADD COLUMN wallpaper TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        if "proof_key" not in {col["name"] for col in DB.execute("PRAGMA table_info(sessions)")}:
+            DB.execute("ALTER TABLE sessions ADD COLUMN proof_key TEXT")
+        # Codes are keyed to this service process. Never accept codes across a restart.
+        DB.execute("DELETE FROM email_codes")
+        if DB.execute("PRAGMA user_version").fetchone()[0] >= 1:
+            DB.commit()
+            return
         # One-time deduplication: keep only the newest row per (user_id, server, LOWER(name)) when name != ''
         DB.execute(
             """
@@ -128,6 +152,7 @@ def init_db() -> None:
             )
             """
         )
+        DB.execute("PRAGMA user_version=1")
         DB.commit()
 
 
@@ -149,7 +174,7 @@ def hash_token(token: str) -> str:
 
 def hash_code(email: str, purpose: str, code: str) -> str:
     raw = f"{email.lower()}:{purpose}:{code}".encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    return hmac.new(_code_key, raw, hashlib.sha256).hexdigest()
 
 
 def validate_username(u: str) -> bool:
@@ -202,20 +227,29 @@ def send_email_code(to_email: str, code: str, purpose: str) -> None:
             server.send_message(msg)
 
 
-def create_session(user_id: int) -> str:
+def create_session(user_id: int, proof_key: str | None, expected_hash: bytes) -> str | None:
     now = int(time.time())
     token = secrets.token_urlsafe(32)
     with _db_lock:
-        DB.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        if not DB.execute("SELECT 1 FROM users WHERE id=? AND pw_hash=?", (user_id, expected_hash)).fetchone():
+            return None
+        DB.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         DB.execute(
-            "INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-            (hash_token(token), user_id, now + SESSION_TTL, now),
+            """DELETE FROM sessions WHERE token_hash IN (
+                   SELECT token_hash FROM sessions WHERE user_id = ?
+                   ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET 31
+               )""",
+            (user_id,),
+        )
+        DB.execute(
+            "INSERT INTO sessions(token_hash, user_id, expires_at, created_at, proof_key) VALUES (?, ?, ?, ?, ?)",
+            (hash_token(token), user_id, now + SESSION_TTL, now, proof_key),
         )
         DB.commit()
     return token
 
 
-def get_session_user(token: str) -> sqlite3.Row | None:
+def get_session_user(token: str, proof_key: str | None) -> sqlite3.Row | None:
     if not token:
         return None
     now = int(time.time())
@@ -223,12 +257,17 @@ def get_session_user(token: str) -> sqlite3.Row | None:
     with _db_lock:
         row = DB.execute(
             """
-            SELECT u.* FROM sessions s
+            SELECT u.*, s.proof_key FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ?
             """,
             (th, now),
         ).fetchone()
+        if row and row["proof_key"] and row["proof_key"] != proof_key:
+            return None
+        if row and not row["proof_key"] and proof_key:
+            DB.execute("UPDATE sessions SET proof_key=? WHERE token_hash=?", (proof_key, th))
+            DB.commit()
     return row
 
 
@@ -283,36 +322,99 @@ def list_devices(user_id: int) -> list[dict[str, Any]]:
 
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "Airhandup"
+    sys_version = ""
+
     def log_message(self, fmt: str, *args: Any) -> None:
-        print(f"[account] {self.client_address[0]} {fmt % args}", flush=True)
+        # Do not put request lines, query parameters or SMTP errors in the journal.
+        pass
 
     def _cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        origin = self.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", ", ".join(("Content-Type", "Authorization", *PROOF_HEADERS)))
 
     def _json(self, status: int, body: dict[str, Any]) -> None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if status == 429:
+            self.send_header("Retry-After", "60")
         self._cors()
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json(self) -> dict[str, Any] | None:
+    def _dispatch(self) -> None:
+        path = self.path.partition("?")[0].rstrip("/") or "/"
+        if self.headers.get("X-Forwarded-Proto", "https") != "https":
+            return self._json(403, {"error": "需要 HTTPS"})
+        if self.headers.get("Origin") and self.headers.get("Origin") not in ALLOWED_ORIGINS:
+            return self._json(403, {"error": "来源不受支持"})
+        ip = source_ip(self.client_address[0], self.headers)
+        if not _limits.allow(("all", ip), 180):
+            return self._json(429, {"error": "请求过于频繁，请稍后重试"})
+        if self.command == "OPTIONS":
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
+        auth = path in ("/api/auth/login", "/api/auth/register", "/api/auth/reset-password",
+                        "/api/account/password", "/api/account/email")
+        devices = path in ("/api/devices/sync", "/api/devices")
+        if auth or devices or path == "/api/auth/send-code":
+            limit = 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
+            if not _limits.allow((path, ip), limit):
+                return self._json(429, {"error": "请求过于频繁，请稍后重试"})
+        slots = _hash_slots if auth else _sync_slots if devices else None
+        if slots and not slots.acquire(blocking=False):
+            return self._json(429, {"error": "服务繁忙，请稍后重试"})
+        try:
+            self._handle(path)
+        finally:
+            if slots:
+                slots.release()
+
+    do_GET = do_DELETE = do_POST = do_OPTIONS = _dispatch
+
+    def _handle(self, path: str) -> None:
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
+            return self._json(400, {"error": "请求格式错误"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            return None
-        if length > 4 * 1024 * 1024:
-            return None
-        raw = self.rfile.read(length) if length > 0 else b"{}"
+            return self._json(400, {"error": "请求格式错误"})
+        if not 0 <= length <= (512 * 1024 if path == "/api/devices/sync" else 8192):
+            return self._json(413, {"error": "请求大小超出限制"})
+        if length and self.headers.get_content_type() != "application/json":
+            return self._json(415, {"error": "需要 JSON"})
+        raw = self.rfile.read(length)
         try:
-            obj = json.loads(raw.decode("utf-8"))
-            return obj if isinstance(obj, dict) else None
-        except Exception:
-            return None
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(body, dict) or len(raw) != length:
+                raise ValueError()
+            json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, RecursionError):
+            return self._json(400, {"error": "请求格式错误"})
+        if path in ("/api/auth/login", "/api/auth/reset-password", "/api/auth/send-code"):
+            target = str(body.get("account" if path.endswith("login") else "email", "")).strip().lower()
+            if not _limits.allow((path, hash_token(target)), 10):
+                return self._json(429, {"error": "尝试次数过多，请稍后重试"})
+        try:
+            self.proof = verify_proof(self.headers, self.command, path, self._bearer(), raw, DB, _db_lock)
+        except PROOF_ERRORS:
+            return self._json(403, {"error": "请求验证失败，请检查设备时间后重试"})
+        if self.command == "GET":
+            return self._get(path)
+        if self.command == "DELETE":
+            return self._delete(path, body)
+        return self._post(path, body)
 
     def _bearer(self) -> str:
         auth = self.headers.get("Authorization", "")
@@ -320,35 +422,30 @@ class Handler(BaseHTTPRequestHandler):
             return auth[7:].strip()
         return ""
 
-    def do_OPTIONS(self) -> None:  # noqa: N802
-        self.send_response(204)
-        self._cors()
-        self.end_headers()
+    def _user(self):
+        return get_session_user(self._bearer(), self.proof)
 
-    def do_GET(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path.rstrip("/") or "/"
+    def _get(self, path: str) -> None:
         if path == "/health":
             return self._json(200, {"ok": True, "smtp": smtp_configured()})
         if path == "/api/auth/me":
-            user = get_session_user(self._bearer())
+            user = self._user()
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             return self._json(200, {"user": public_user(user), "smtp": smtp_configured()})
         if path == "/api/devices":
-            user = get_session_user(self._bearer())
+            user = self._user()
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             return self._json(200, {"devices": list_devices(user["id"])})
         return self._json(404, {"error": "Not found"})
 
-    def do_DELETE(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path.rstrip("/")
+    def _delete(self, path, body) -> None:
         if path != "/api/devices":
             return self._json(404, {"error": "Not found"})
-        user = get_session_user(self._bearer())
+        user = self._user()
         if not user:
             return self._json(401, {"error": "未登录或登录已过期"})
-        body = self._read_json() or {}
         server = str(body.get("server", "")).strip()
         code = str(body.get("code", "")).strip()
         if server and code:
@@ -360,12 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 DB.commit()
         return self._json(200, {"ok": True, "devices": list_devices(user["id"])})
 
-    def do_POST(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path.rstrip("/")
-        body = self._read_json()
-        if body is None:
-            return self._json(400, {"error": "请求格式错误"})
-
+    def _post(self, path, body) -> None:
         if path == "/api/auth/register":
             username = str(body.get("username", "")).strip()
             password = str(body.get("password", ""))
@@ -380,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
             salt, pw_hash = hash_password(password)
             now = int(time.time())
             try:
-                with _db_lock:
+                with _db_lock, DB:
                     cur = DB.execute(
                         "INSERT INTO users(username, email, email_verified, pw_salt, pw_hash, created_at) VALUES (?, ?, 0, ?, ?, ?)",
                         (username, email, salt, pw_hash, now),
@@ -390,7 +482,9 @@ class Handler(BaseHTTPRequestHandler):
                     row = DB.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             except sqlite3.IntegrityError:
                 return self._json(409, {"error": "用户名或邮箱已被注册"})
-            token = create_session(user_id)
+            token = create_session(user_id, self.proof, pw_hash)
+            if not token:
+                return self._json(401, {"error": "请重新登录"})
             return self._json(200, {"token": token, "user": public_user(row), "smtp": smtp_configured()})
 
         if path == "/api/auth/login":
@@ -403,14 +497,17 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1",
                     (account, account.lower()),
                 ).fetchone()
-            if not row or not verify_password(password, row["pw_salt"], row["pw_hash"]):
+            valid = verify_password(password, row["pw_salt"] if row else _DUMMY_SALT, row["pw_hash"] if row else _DUMMY_HASH)
+            if not row or not valid:
                 return self._json(401, {"error": "账号或密码错误"})
-            token = create_session(row["id"])
+            token = create_session(row["id"], self.proof, row["pw_hash"])
+            if not token:
+                return self._json(401, {"error": "请重新登录"})
             return self._json(200, {"token": token, "user": public_user(row), "smtp": smtp_configured()})
 
         if path == "/api/auth/logout":
             token = self._bearer()
-            if token:
+            if token and self._user():
                 with _db_lock:
                     DB.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
                     DB.commit()
@@ -424,21 +521,26 @@ class Handler(BaseHTTPRequestHandler):
             if not validate_email(email):
                 return self._json(400, {"error": "邮箱格式不正确"})
             if not smtp_configured():
-                return self._json(503, {"error": "服务器尚未配置发信邮箱（SMTP），请联系管理员在 /opt/airhand/account/.env 中填写 SMTP 参数"})
-            if purpose == "reset":
-                with _db_lock:
-                    exists = DB.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
-                if not exists:
-                    return self._json(404, {"error": "该邮箱未绑定任何账号"})
+                return self._json(503, {"error": "邮件验证暂不可用"})
+            if purpose == "bind":
+                user = self._user()
+                if not user:
+                    return self._json(401, {"error": "请先登录"})
+                purpose = f"bind:{user['id']}"
             now = int(time.time())
             with _db_lock:
+                if purpose == "reset":
+                    exists = DB.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+                    if not exists:
+                        return self._json(200, {"ok": True, "cooldown": CODE_COOLDOWN})
+                DB.execute("DELETE FROM email_codes WHERE expires_at <= ?", (now,))
+                DB.commit()
                 recent = DB.execute(
                     "SELECT created_at FROM email_codes WHERE email = ? AND purpose = ? ORDER BY id DESC LIMIT 1",
                     (email, purpose),
                 ).fetchone()
                 if recent and now - recent["created_at"] < CODE_COOLDOWN:
-                    wait = CODE_COOLDOWN - (now - recent["created_at"])
-                    return self._json(429, {"error": f"发送过于频繁，请 {wait} 秒后再试"})
+                    return self._json(200, {"ok": True, "cooldown": CODE_COOLDOWN})
                 code = f"{secrets.randbelow(900000) + 100000}"
                 DB.execute(
                     "INSERT INTO email_codes(email, purpose, code_hash, attempts, expires_at, created_at) VALUES (?, ?, ?, 0, ?, ?)",
@@ -447,8 +549,9 @@ class Handler(BaseHTTPRequestHandler):
                 DB.commit()
             try:
                 send_email_code(email, code, purpose)
-            except Exception as exc:
-                self.log_message("SMTP error: %s", exc)
+            except Exception:
+                with _db_lock, DB:
+                    DB.execute("DELETE FROM email_codes WHERE email=? AND purpose=?", (email, purpose))
                 return self._json(502, {"error": "邮件发送失败，请稍后重试或检查 SMTP 配置"})
             return self._json(200, {"ok": True, "cooldown": CODE_COOLDOWN})
 
@@ -461,35 +564,43 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = validate_password(new_pw)
             if not ok:
                 return self._json(400, {"error": msg})
-            ok, msg = verify_and_consume_code(email, "reset", code)
-            if not ok:
-                return self._json(400, {"error": msg})
-            salt, pw_hash = hash_password(new_pw)
             with _db_lock:
-                row = DB.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
-                if not row:
-                    return self._json(404, {"error": "该邮箱未绑定任何账号"})
+                row = DB.execute("SELECT id, pw_hash FROM users WHERE email = ?", (email,)).fetchone()
+                ok, msg = verify_and_consume_code(email, "reset", code)
+            if not ok or not row:
+                return self._json(400, {"error": msg or "请重新获取验证码"})
+            salt, pw_hash = hash_password(new_pw)
+            with _db_lock, DB:
+                current = DB.execute("SELECT id FROM users WHERE email=? AND id=? AND pw_hash=?",
+                                     (email, row["id"], row["pw_hash"])).fetchone()
+                if not current:
+                    return self._json(400, {"error": "请重新获取验证码"})
                 DB.execute("UPDATE users SET pw_salt = ?, pw_hash = ? WHERE id = ?", (salt, pw_hash, row["id"]))
                 DB.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
                 DB.commit()
             return self._json(200, {"ok": True})
 
         if path == "/api/account/email":
-            user = get_session_user(self._bearer())
+            user = self._user()
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             email = str(body.get("email", "")).strip().lower()
             code = str(body.get("code", "")).strip()
             if not validate_email(email):
                 return self._json(400, {"error": "邮箱格式不正确"})
-            verified = 0
-            if smtp_configured() and code:
-                ok, msg = verify_and_consume_code(email, "bind", code)
+            if not verify_password(str(body.get("password", "")), user["pw_salt"], user["pw_hash"]):
+                return self._json(400, {"error": "请使用最新版并输入当前密码"})
+            verified = int(smtp_configured())
+            if verified:
+                ok, msg = verify_and_consume_code(email, f"bind:{user['id']}", code)
                 if not ok:
                     return self._json(400, {"error": msg})
-                verified = 1
             try:
-                with _db_lock:
+                with _db_lock, DB:
+                    current = self._user()
+                    if not current or current["pw_hash"] != user["pw_hash"]:
+                        return self._json(401, {"error": "请重新登录"})
+                    DB.execute("DELETE FROM email_codes WHERE email IN (?, ?)", (email, user["email"]))
                     DB.execute(
                         "UPDATE users SET email = ?, email_verified = ? WHERE id = ?",
                         (email, verified, user["id"]),
@@ -501,7 +612,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"user": public_user(row)})
 
         if path == "/api/account/password":
-            user = get_session_user(self._bearer())
+            user = self._user()
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             old_pw = str(body.get("oldPassword", ""))
@@ -512,26 +623,32 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 return self._json(400, {"error": msg})
             salt, pw_hash = hash_password(new_pw)
-            with _db_lock:
-                DB.execute("UPDATE users SET pw_salt = ?, pw_hash = ? WHERE id = ?", (salt, pw_hash, user["id"]))
+            with _db_lock, DB:
+                if not self._user() or not DB.execute(
+                    "UPDATE users SET pw_salt=?, pw_hash=? WHERE id=? AND pw_hash=?",
+                    (salt, pw_hash, user["id"], user["pw_hash"]),
+                ).rowcount:
+                    return self._json(401, {"error": "请重新登录"})
+                DB.execute("DELETE FROM email_codes WHERE email=(SELECT email FROM users WHERE id=?)", (user["id"],))
+                DB.execute("DELETE FROM sessions WHERE user_id=? AND token_hash!=?", (user["id"], hash_token(self._bearer())))
                 DB.commit()
             return self._json(200, {"ok": True})
 
         if path == "/api/devices/sync":
-            user = get_session_user(self._bearer())
+            user = self._user()
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             items = body.get("devices")
             if not isinstance(items, list):
                 return self._json(400, {"error": "devices 必须是数组"})
             now = int(time.time())
-            with _db_lock:
+            with _db_lock, DB:
                 for item in items[:100]:
                     if not isinstance(item, dict):
                         continue
                     server = str(item.get("server", "")).strip()
                     code = str(item.get("code", "")).strip()
-                    if not server or not code:
+                    if not server or not code or len(server) > 320 or len(code) > 32:
                         continue
                     name = str(item.get("name", "")).strip()[:80]
                     alias = item.get("alias")
@@ -539,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
                     os_name = str(item.get("os", "")).strip()[:80]
                     is_self = bool(item.get("isSelf"))
                     raw_wp = str(item.get("wallpaper", "")).strip()
-                    wallpaper = raw_wp if (raw_wp.startswith("data:image/") and len(raw_wp) <= 180_000) else ""
+                    wallpaper = raw_wp if (len(raw_wp) <= 180_000 and re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*", raw_wp)) else ""
                     if is_self and name:
                         DB.execute(
                             "DELETE FROM devices WHERE user_id = ? AND server = ? AND LOWER(name) = LOWER(?) AND code != ?",
@@ -565,7 +682,12 @@ class Handler(BaseHTTPRequestHandler):
                         """,
                         (user["id"], server, code, name, alias_str, os_name, wallpaper, now),
                     )
-                DB.commit()
+                count, total = DB.execute(
+                    "SELECT count(*),sum(length(wallpaper)) FROM devices WHERE user_id=?", (user["id"],)
+                ).fetchone()
+                if count > 100 or (total or 0) > 3 * 1024 * 1024:
+                    DB.rollback()
+                    return self._json(413, {"error": "设备或封面数量超出限制"})
             return self._json(200, {"devices": list_devices(user["id"])})
 
         return self._json(404, {"error": "Not found"})
@@ -576,7 +698,7 @@ def main() -> None:
     host, _, port_str = LISTEN.rpartition(":")
     host = host or "127.0.0.1"
     port = int(port_str or "8795")
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = AccountServer((host, port), Handler)
     print(f"Airhand account server listening on http://{host}:{port} (db={DB_PATH}, smtp={smtp_configured()})", flush=True)
     server.serve_forever()
 

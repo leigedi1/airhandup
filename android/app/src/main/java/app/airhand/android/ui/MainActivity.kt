@@ -107,7 +107,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     val host by HostState.flow.collectAsState()
     val session by app.session.collectAsState()
     val terminal by app.terminal.collectAsState()
-    var category by rememberSaveable { mutableStateOf(SettingsCategory.VIDEO) }
+    var category by rememberSaveable { mutableStateOf(SettingsCategory.GENERAL) }
 
     // 连上了（或者在等对方上线时对方上线了）：打开远程画面
     LaunchedEffect(session) {
@@ -138,7 +138,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
         app.updater.state.collect { st ->
             if (st is UpdateState.Available && app.updater.announce(st.release)) {
                 val r = snackbar.showSnackbar(
-                    ctx.getString(R.string.update_found, st.release.version),
+                    ctx.getString(R.string.update_found, st.release.displayVersion),
                     ctx.getString(R.string.update_now),
                     withDismissAction = true,
                     duration = SnackbarDuration.Long,
@@ -197,7 +197,10 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
         val m = Modifier.padding(padding)
         when (tab) {
             MainActivity.TAB_SHARE -> ShareTab(m, snackbar)
-            MainActivity.TAB_SETTINGS -> SettingsTab(m, snackbar, category) { category = it }
+            MainActivity.TAB_SETTINGS -> SettingsTab(
+                m, snackbar, category, onCategory = { category = it },
+                onOpenShare = { onTab(MainActivity.TAB_SHARE) },
+            )
             else -> ConnectTab(m, snackbar, onOpenSettings = {
                 category = SettingsCategory.NETWORK_DEVICE
                 onTab(MainActivity.TAB_SETTINGS)

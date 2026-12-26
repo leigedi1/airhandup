@@ -1,0 +1,136 @@
+"""Local HTTP regression tests using an isolated account database."""
+import base64
+import http.client
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+
+from security import AccountServer, RateLimits, digest
+
+
+class AccountTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        with patch.dict(os.environ, {"ACCOUNT_DB": cls.folder.name + "/test.db", "SMTP_HOST": ""}):
+            import server
+        cls.service = server
+        server.init_db()
+        cls.http = AccountServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+        cls.service.DB.close()
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.service._limits = RateLimits()
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.username = uuid.uuid4().hex
+        self.password = "SampleTest1"
+
+    def request(self, path, body=None, token="", signed=True, raw=False, offset=0):
+        method = "GET" if body is None else "POST"
+        data = b"" if body is None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", "Origin": "http://tauri.localhost"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if signed:
+            timestamp, nonce = str(int(time.time()) + offset), uuid.uuid4().hex
+            message = "\n".join((method, path, digest(token.encode()), timestamp, nonce, digest(data)))
+            sig = self.key.sign(message.encode(), ec.ECDSA(hashes.SHA256()))
+            if raw:
+                sig = b"".join(part.to_bytes(32, "big") for part in utils.decode_dss_signature(sig))
+            pub = self.key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+            headers.update({
+                "X-Airhand-Key": base64.b64encode(pub).decode(),
+                "X-Airhand-Time": timestamp,
+                "X-Airhand-Nonce": nonce,
+                "X-Airhand-Proof": ("raw." if raw else "") + base64.b64encode(sig).decode(),
+            })
+        return method, path, data, headers
+
+    def send(self, request, expected=200):
+        conn = http.client.HTTPConnection(*self.http.server_address, timeout=5)
+        try:
+            conn.request(*request)
+            response = conn.getresponse()
+            result = json.loads(response.read())
+            self.assertEqual(response.status, expected, result.get("error"))
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            return result
+        finally:
+            conn.close()
+
+    def register(self, signed=True):
+        info = {"username": self.username, "password": self.password}
+        return self.send(self.request("/api/auth/register", info, signed=signed))["token"]
+
+    def test_session_requires_key_and_fresh_proof(self):
+        token = self.register()
+        me = "/api/auth/me"
+        request = self.request(me, token=token, raw=True)
+        self.send(request)
+        self.send(request, 403)
+        self.send(self.request(me, token=token, offset=-600), 403)
+        self.send(self.request(me, token=token, signed=False), 401)
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.send(self.request(me, token=token), 401)
+
+    def test_upgrade_and_sync(self):
+        token = self.register(signed=False)
+        self.send(self.request("/api/auth/me", token=token, signed=False))
+        self.send(self.request("/api/auth/me", token=token))
+        self.send(self.request("/api/auth/me", token=token, signed=False), 401)
+        sync = self.request("/api/devices/sync", {"devices": [{"server": "local", "code": "123456"}]}, token)
+        self.send((sync[0], sync[1], b"{}", sync[3]), 403)
+        self.assertEqual(len(self.send(sync)["devices"]), 1)
+        self.send(self.request("/api/auth/logout", {}, token))
+        self.send(self.request("/api/auth/me", token=token), 401)
+
+    def test_password_change_revokes_other_sessions(self):
+        token = self.register()
+        login = {"account": self.username, "password": self.password}
+        other = self.send(self.request("/api/auth/login", login))["token"]
+        self.send(self.request("/api/account/email", {"email": "test@example.org"}, token), 400)
+        change = {"oldPassword": self.password, "newPassword": "SecondTest1"}
+        self.send(self.request("/api/account/password", change, token))
+        self.send(self.request("/api/auth/me", token=token))
+        self.send(self.request("/api/auth/me", token=other), 401)
+
+    def test_reset_requires_single_use_code(self):
+        token = self.register()
+        email = "user@example.org"
+        with patch.object(self.service, "smtp_configured", return_value=True), patch.object(self.service, "send_email_code") as send:
+            self.send(self.request("/api/auth/send-code", {"email": email, "purpose": "bind"}), 401)
+            self.send(self.request("/api/auth/send-code", {"email": email, "purpose": "bind"}, token))
+            bind = {"email": email, "password": self.password}
+            self.send(self.request("/api/account/email", bind, token), 400)
+            bind["code"] = send.call_args.args[1]
+            self.send(self.request("/api/account/email", bind, token))
+            self.send(self.request("/api/auth/send-code", {"email": email}))
+            reset = {"email": email, "code": send.call_args.args[1], "newPassword": "AfterReset1"}
+            self.send(self.request("/api/auth/reset-password", reset))
+            self.send(self.request("/api/auth/reset-password", reset), 400)
+            self.send(self.request("/api/auth/me", token=token), 401)
+
+    def test_limits(self):
+        self.send(self.request("/api/auth/login", {"account": "x" * 9000}), 413)
+        for _ in range(10):
+            self.send(self.request("/api/auth/login", {"account": "sample"}), 400)
+        self.send(self.request("/api/auth/login", {"account": "sample"}), 429)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,6 +29,9 @@ export const IconImage = (p: P) => base(p, <>
   <path d="m4 17 5-4 2.5 2 4.5-5 5 5" />
 </>);
 export const IconLayers = (p: P) => base(p, <path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5" />);
+export const IconAccount = (p: P) => base(p, <>
+  <circle cx="12" cy="7.5" r="3.75" /><path d="M4.5 20a7.5 6 0 0 1 15 0" />
+</>);
 export const IconLock = (p: P) => base(p, <>
   <rect x="4" y="10" width="16" height="12" rx="2.5" /><path d="M7 10V7a5 5 0 1 1 10 0v3" />
 </>);

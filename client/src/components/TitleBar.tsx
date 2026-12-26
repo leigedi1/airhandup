@@ -22,6 +22,7 @@ import {
 } from "../lib/store";
 import { useAccount, accountStore, logout } from "../lib/account";
 import {
+  IconAccount,
   IconAppWindow,
   IconClose,
   IconExtension,
@@ -505,7 +506,7 @@ function SecurityShieldButton({ s, safetyTitle }: { s: RemoteSession; safetyTitl
               <span className="uu-sec-icon"><IconShield size={16} /></span>
               <span className="uu-sec-text">
                 <span className="uu-sec-name">防窥模式</span>
-                <span className="uu-sec-desc">{s.privacyWanted ? "被控端屏幕已防护，遮挡屏幕内容" : "未开启"}</span>
+                <span className="uu-sec-desc">{s.privacyWanted ? "对方屏幕已遮挡" : "未开启"}</span>
               </span>
               <input
                 type="checkbox"
@@ -626,8 +627,8 @@ function ServerIndicator() {
   const status = serverStatus(relay);
   const multi = useStore((s) => s.servers.length > 1);
   const [open, setOpen] = useState(false);
-  const displayName = builtin ? "内置默认服务器" : (relay.name || relay.server);
-  const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)}${builtin ? " · 内置默认服务器" : ` · ${relay.server}`}`;
+  const displayName = builtin ? "内置服务器" : (relay.name || relay.server);
+  const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)}${builtin ? " · 内置服务器" : ` · ${relay.server}`}`;
   return (
     <div className="uu-relay-anchor">
       <button
@@ -683,6 +684,7 @@ function AccountButton() {
         onMouseDown={keepFocus}
         onClick={accountStore.openModal}
       >
+        <IconAccount size={16} />
         <span>登录</span>
       </button>
     );

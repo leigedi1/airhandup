@@ -87,7 +87,7 @@ import app.airhand.android.ui.theme.Mono
 import kotlin.math.roundToInt
 
 internal const val PROJECT_URL = "https://github.com/sqlpxc/airhand"
-internal const val FORK_URL = "https://github.com/leigedi1/airhand"
+internal const val FORK_URL = "https://github.com/leigedi1/airhandup"
 
 internal fun openUrl(context: Context, url: String) {
     runCatching {

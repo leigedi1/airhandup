@@ -34,7 +34,7 @@ pub use install::{Target, open_url};
 /// 没有设置（或者是空的）时为 `None`：不检查更新
 pub const REPO: Option<&str> = match option_env!("AIRHAND_UPDATE_REPO") {
     Some(r) if !r.is_empty() => Some(r),
-    _ => Some("leigedi1/airhand"),
+    _ => Some("leigedi1/airhandup"),
 };
 
 /// 空字符串表示直连；其余只接受 HTTPS 前缀，不接受凭据、查询参数、片段、转义和相对路径。
@@ -311,18 +311,24 @@ pub fn pick(
         .into_iter()
         .filter(|r| !r.draft)
         .filter_map(|r| {
-            let v = parse_tag(&r.tag_name)?;
-            let pre = r.prerelease || !v.pre.is_empty();
+            let tag = parse_tag(&r.tag_name)?;
+            // 联合发布时采用本平台安装包的版本号，旧版别名仍按 tag 匹配。
+            let primary = r.assets.iter().find_map(|asset| {
+                let text = asset
+                    .name
+                    .strip_prefix("Airhandup_")?
+                    .strip_suffix(&format!("_{suffix}"))?;
+                let version = Version::parse(text).ok()?;
+                Some((asset, version))
+            });
+            let (a, v) = primary.or_else(|| {
+                let name = format!("Airhand_{tag}_{suffix}");
+                r.assets.iter().find(|a| a.name == name).map(|a| (a, tag.clone()))
+            })?;
+            let pre = r.prerelease || !tag.pre.is_empty() || !v.pre.is_empty();
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let name_up = format!("Airhandup_{v}_{suffix}");
-            let name_old = format!("Airhand_{v}_{suffix}");
-            let a = r
-                .assets
-                .iter()
-                .find(|a| a.name == name_up)
-                .or_else(|| r.assets.iter().find(|a| a.name == name_old))?;
             let name = a.name.clone();
             if !a.browser_download_url.starts_with(&download) {
                 return None;
@@ -762,6 +768,20 @@ mod tests {
             SUFFIX,
         )
         .map(|r| r.version)
+    }
+
+    #[test]
+    fn platform_version_takes_priority_over_legacy_alias() {
+        let mut entry = release("v1.0.11", false, true);
+        let name = format!("Airhandup_1.0.7_{SUFFIX}");
+        entry.assets.push(GhAsset {
+            browser_download_url: format!("https://github.com/{REPO}/releases/download/v1.0.11/{name}"),
+            name,
+            size: 100,
+            digest: None,
+        });
+        let candidate = pick(vec![entry], Channel::Stable, &Version::new(1, 0, 6), REPO, SUFFIX).unwrap();
+        assert_eq!(candidate.version, "1.0.7");
     }
 
     #[test]

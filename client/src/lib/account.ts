@@ -69,61 +69,86 @@ interface AccountState {
   cloudCodes: string[];
 }
 
-function loadToken(): string {
-  try {
-    return globalThis.localStorage?.getItem(TOKEN_KEY) ?? "";
-  } catch {
-    return "";
-  }
+interface StoredAccount {
+  token: string;
+  user: AccountUser;
+  service?: string;
+  cloudCodes?: string[];
+  wallpapers?: Record<string, string>;
+  proof?: JsonWebKey;
 }
 
-function loadUser(): AccountUser | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(USER_KEY);
-    return raw ? (JSON.parse(raw) as AccountUser) : null;
-  } catch {
-    return null;
+let signingKey: Promise<CryptoKeyPair> | undefined;
+let savedProof: JsonWebKey | undefined;
+let writes = Promise.resolve();
+
+function keyPair(): Promise<CryptoKeyPair> {
+  if (!signingKey) {
+    const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+    const stored = savedProof;
+    signingKey = (async () => {
+      if (stored) {
+        const { kty, crv, x, y } = stored;
+        const privateKey = await crypto.subtle.importKey("jwk", stored, algorithm, false, ["sign"]);
+        const publicKey = await crypto.subtle.importKey("jwk", { kty, crv, x, y }, algorithm, true, ["verify"]);
+        return { privateKey, publicKey };
+      }
+      const pair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+      savedProof = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      return pair;
+    })();
   }
+  return signingKey;
 }
 
-function loadCloudCodes(): string[] {
-  try {
-    const raw = globalThis.localStorage?.getItem(CLOUD_CODES_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
+async function proofHeaders(method: string, path: string, token: string, body: string) {
+  const pair = await keyPair();
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const nonce = crypto.randomUUID();
+  const encode = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const utf8 = new TextEncoder();
+  const hash = async (value: string) => encode(await crypto.subtle.digest("SHA-256", utf8.encode(value)));
+  const message = [method, path, await hash(token), timestamp, nonce, await hash(body)].join("\n");
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, utf8.encode(message));
+  return {
+    "X-Airhand-Key": encode(await crypto.subtle.exportKey("spki", pair.publicKey)),
+    "X-Airhand-Time": timestamp,
+    "X-Airhand-Nonce": nonce,
+    "X-Airhand-Proof": "raw." + encode(signature),
+  };
 }
 
-function persistAuth(token: string, user: AccountUser | null, cloudCodes?: string[]) {
-  const codes = cloudCodes ?? state.cloudCodes;
-  try {
-    if (token) globalThis.localStorage?.setItem(TOKEN_KEY, token);
-    else globalThis.localStorage?.removeItem(TOKEN_KEY);
-    if (user) globalThis.localStorage?.setItem(USER_KEY, JSON.stringify(user));
-    else globalThis.localStorage?.removeItem(USER_KEY);
-    if (user) globalThis.localStorage?.setItem(CLOUD_CODES_KEY, JSON.stringify(codes));
-    else globalThis.localStorage?.removeItem(CLOUD_CODES_KEY);
-  } catch {
-    // ignore storage errors
-  }
-  if (isTauri()) {
-    const data = token && user ? JSON.stringify({ token, user, cloudCodes: codes }) : "";
-    void invoke("account_save", { data }).catch(() => {});
-    void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
-  }
+function persistAuth() {
+  if (!isTauri()) return;
+  const { user, token, cloudCodes, wallpapers } = state;
+  const data = token && user
+    ? JSON.stringify({ token, user, cloudCodes, wallpapers, proof: savedProof, service: ACCOUNT_URL })
+    : "";
+  // Serialize writes so a slow device sync cannot overwrite a later logout.
+  writes = writes.then(async () => {
+    await invoke("account_save", { data });
+    for (const key of [TOKEN_KEY, USER_KEY, CLOUD_CODES_KEY]) globalThis.localStorage?.removeItem(key);
+  }).catch(() => { console.warn("Could not save account state"); });
+  void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
+}
+
+function clearSession() {
+  signingKey = undefined;
+  savedProof = undefined;
+  emit({ token: "", user: null, loading: false, syncing: false, lastSyncedAt: null, wallpapers: {}, cloudCodes: [] });
+  persistAuth();
 }
 
 let state: AccountState = {
-  token: loadToken(),
-  user: loadUser(),
+  token: "",
+  user: null,
   loading: false,
   smtpConfigured: false,
   syncing: false,
   lastSyncedAt: null,
   modalOpen: false,
   wallpapers: {},
-  cloudCodes: loadCloudCodes(),
+  cloudCodes: [],
 };
 
 export function canTakeoverCode(code: string): boolean {
@@ -161,61 +186,76 @@ class AccountError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!ACCOUNT_URL) {
-    throw new AccountError("未配置账户服务器地址（AIRHAND_ACCOUNT_URL）", 0);
+    throw new AccountError("账户服务未配置", 0);
   }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...((init.headers as Record<string, string>) ?? {}),
   };
-  if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(`${ACCOUNT_URL}${path}`, { ...init, headers });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (new URL(ACCOUNT_URL).protocol !== "https:") throw new AccountError("账户连接需要 HTTPS", 0);
+  const token = state.token;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token || path === "/api/auth/login" || path === "/api/auth/register") {
+    Object.assign(headers, await proofHeaders(init.method ?? "GET", path, token, String(init.body ?? "")));
+  }
+  const res = await fetch(`${ACCOUNT_URL}${path}`, {
+    ...init, headers, redirect: "error", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = (await res.json()) as T & { error?: string };
+  if (token && token !== state.token) throw new AccountError("登录状态已改变", 0);
+  if (token && res.status === 401) clearSession();
   if (!res.ok) {
     throw new AccountError(data.error || `请求失败 (${res.status})`, res.status);
   }
   return data;
 }
 
+async function restoreAccount() {
+  if (!isTauri()) return;
+  const raw = await invoke<string>("account_load");
+  const stored: StoredAccount = raw ? JSON.parse(raw) : {
+    token: globalThis.localStorage?.getItem(TOKEN_KEY),
+    user: JSON.parse(globalThis.localStorage?.getItem(USER_KEY) ?? "null"),
+    cloudCodes: JSON.parse(globalThis.localStorage?.getItem(CLOUD_CODES_KEY) ?? "[]"),
+  };
+  if (!stored.token || !stored.user || (stored.service && stored.service !== ACCOUNT_URL)) return;
+  savedProof = stored.proof;
+  emit({
+    token: stored.token, user: stored.user,
+    cloudCodes: stored.cloudCodes ?? [], wallpapers: stored.wallpapers ?? {},
+  });
+  // Save the upgrade key before the first authenticated request binds this session.
+  await keyPair();
+  persistAuth();
+  await writes;
+}
+
+let restoring: Promise<void> | undefined;
 export async function initAccount(): Promise<AccountUser | null> {
-  if (isTauri()) {
-    try {
-      const raw = await invoke<string>("account_load");
-      if (raw) {
-        const parsed = JSON.parse(raw) as { token?: string; user?: AccountUser; cloudCodes?: string[] };
-        if (parsed.token && parsed.user) {
-          const codes = Array.isArray(parsed.cloudCodes) ? parsed.cloudCodes : state.cloudCodes;
-          emit({ token: parsed.token, user: parsed.user, cloudCodes: codes });
-          void invoke("app_action", { action: { cmd: "setAccountId", id: String(parsed.user.id) } }).catch(() => {});
-        }
-      }
-    } catch {
-      // ignore load errors
-    }
-  }
+  restoring ??= restoreAccount().catch(() => {});
+  await restoring;
   if (!ACCOUNT_URL) return state.user;
-  try {
-    const h = await request<{ ok: boolean; smtp: boolean }>("/health");
-    emit({ smtpConfigured: !!h.smtp });
-  } catch {
-    // ignore offline check
+  if (!state.token) {
+    try {
+      const h = await request<{ smtp: boolean }>("/health");
+      if (!state.token) emit({ smtpConfigured: !!h.smtp });
+    } catch {
+      // Optional when offline.
+    }
+    return null;
   }
-  if (!state.token) return null;
   emit({ loading: true });
   try {
     const data = await request<{ user: AccountUser; smtp: boolean }>("/api/auth/me");
-    persistAuth(state.token, data.user);
-    emit({ user: data.user, smtpConfigured: !!data.smtp, loading: false });
-    return data.user;
-  } catch (err) {
-    if (err instanceof AccountError && err.status === 401) {
-      persistAuth("", null);
-      emit({ token: "", user: null, loading: false, wallpapers: {} });
-      return null;
-    }
-    // Keep cached login state on transient network/offline errors
+    emit({ user: data.user, smtpConfigured: !!data.smtp });
+    persistAuth();
+  } catch {
+    // A transient failure keeps the cached profile and covers.
+  } finally {
     emit({ loading: false });
-    return state.user;
   }
+  return state.user;
 }
 
 let cachedOsWallpaper: string | null = null;
@@ -264,8 +304,9 @@ export async function login(account: string, password: string): Promise<AccountU
     method: "POST",
     body: JSON.stringify({ account: account.trim(), password }),
   });
-  persistAuth(data.token, data.user);
-  emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp });
+  emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp, cloudCodes: [], wallpapers: {} });
+  persistAuth();
+  await writes;
   return data.user;
 }
 
@@ -274,8 +315,9 @@ export async function register(username: string, password: string, email?: strin
     method: "POST",
     body: JSON.stringify({ username: username.trim(), password, email: email?.trim() || undefined }),
   });
-  persistAuth(data.token, data.user);
-  emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp });
+  emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp, cloudCodes: [], wallpapers: {} });
+  persistAuth();
+  await writes;
   return data.user;
 }
 
@@ -285,8 +327,8 @@ export async function logout(): Promise<void> {
   } catch {
     // ignore
   }
-  persistAuth("", null);
-  emit({ token: "", user: null, lastSyncedAt: null, wallpapers: {} });
+  clearSession();
+  await writes;
 }
 
 export async function sendEmailCode(email: string, purpose: "reset" | "bind"): Promise<number> {
@@ -304,13 +346,13 @@ export async function resetPassword(email: string, code: string, newPassword: st
   });
 }
 
-export async function bindEmail(email: string, code?: string): Promise<AccountUser> {
+export async function bindEmail(email: string, code: string, password: string): Promise<AccountUser> {
   const data = await request<{ user: AccountUser }>("/api/account/email", {
     method: "POST",
-    body: JSON.stringify({ email: email.trim(), code: code?.trim() || "" }),
+    body: JSON.stringify({ email: email.trim(), code: code.trim(), password }),
   });
-  persistAuth(state.token, data.user);
   emit({ user: data.user });
+  persistAuth();
   return data.user;
 }
 
@@ -325,7 +367,7 @@ export async function syncWithAccount(
   devices: SavedDevice[],
   localHost?: { server: string; code: string; name: string; os: string; wallpaper?: string } | null,
 ): Promise<CloudDevice[]> {
-  if (!state.token || !state.user || !ACCOUNT_URL) return [];
+  if (!state.token || !state.user || !ACCOUNT_URL || state.syncing) return [];
   emit({ syncing: true });
   try {
     const payload: Array<{
@@ -363,10 +405,10 @@ export async function syncWithAccount(
     const cloudCodes: string[] = [];
     for (const d of data.devices) {
       if (d.code) cloudCodes.push(d.code.replace(/\D/g, ""));
-      if (d.wallpaper) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
+      if (d.wallpaper && /^data:image\/(jpeg|png|webp);base64,/.test(d.wallpaper)) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
     }
     emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers, cloudCodes });
-    persistAuth(state.token, state.user, cloudCodes);
+    persistAuth();
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

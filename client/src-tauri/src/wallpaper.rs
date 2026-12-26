@@ -77,7 +77,9 @@ pub(crate) async fn wallpaper_save(
         .map_err(Problem::failed)
 }
 
-const MAX_ACCOUNT_BYTES: usize = 65536;
+// Account state also holds bounded device thumbnails. DPAPI output is base64 encoded.
+const MAX_ACCOUNT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ACCOUNT_FILE: usize = MAX_ACCOUNT_BYTES * 2;
 const MAX_OS_WALLPAPER_BYTES: u64 = 25 * 1024 * 1024;
 
 #[tauri::command]
@@ -92,15 +94,32 @@ pub(crate) async fn account_load(window: tauri::WebviewWindow) -> Result<String,
             other => other?,
         };
         let mut buf = Vec::new();
-        file.take(MAX_ACCOUNT_BYTES as u64 + 1).read_to_end(&mut buf)?;
-        if buf.len() > MAX_ACCOUNT_BYTES {
+        file.take(MAX_ACCOUNT_FILE as u64 + 1).read_to_end(&mut buf)?;
+        if buf.len() > MAX_ACCOUNT_FILE {
             return Ok(String::new());
         }
-        Ok(String::from_utf8(buf).unwrap_or_default())
+        let text = String::from_utf8(buf)?;
+        if let Some(sealed) = text.strip_prefix("v1:") {
+            let data = crate::config::secret::open_bytes(sealed, crate::config::secret::Kind::Account)?;
+            return Ok(String::from_utf8(data)?);
+        }
+        // Migrate a previous plaintext account even on offline startup.
+        if text.trim_start().starts_with('{') {
+            save_account(&path, &text)?;
+        }
+        Ok(text)
     })
     .await
     .map_err(Problem::failed)?
     .map_err(Problem::failed)
+}
+
+fn save_account(path: &Path, data: &str) -> Result<()> {
+    let encrypted = crate::config::secret::seal_bytes(
+        data.as_bytes(),
+        crate::config::secret::Kind::Account,
+    )?;
+    crate::config::write_atomic(path, format!("v1:{encrypted}").as_bytes())
 }
 
 #[tauri::command]
@@ -122,7 +141,7 @@ pub(crate) async fn account_save(
                 other => Ok(other?),
             };
         }
-        crate::config::write_atomic(&path, data.as_bytes())
+        save_account(&path, &data)
     })
     .await
     .map_err(Problem::failed)?

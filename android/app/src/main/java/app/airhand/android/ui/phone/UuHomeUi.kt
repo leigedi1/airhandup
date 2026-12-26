@@ -81,6 +81,9 @@ internal fun rememberWallpaperBitmap(dataUrl: String?): ImageBitmap? {
         val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
         runCatching {
             val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048) return@remember null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         }.getOrNull()
     }

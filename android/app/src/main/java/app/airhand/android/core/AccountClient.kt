@@ -13,7 +13,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.sync.Mutex
 import java.net.URL
 
 private class AccountHttpException(val status: Int, message: String) : IllegalStateException(message)
@@ -84,6 +85,10 @@ fun AccountState.canTakeover(code: String): Boolean {
 }
 
 class AccountStore(context: Context) {
+    private val protection = AccountProtection()
+    private val covers = File(context.cacheDir, "account-covers.json")
+    private val syncLock = Mutex()
+    private var restored = false
     private val file = File(context.filesDir, "account.json")
     val baseUrl: String = BuildConfig.DEFAULT_ACCOUNT_URL.trim().trimEnd('/')
 
@@ -94,7 +99,14 @@ class AccountStore(context: Context) {
         val text = JsonFile.read(file) ?: return AccountState()
         return runCatching {
             val o = JSONObject(text)
-            val token = o.optString("token")
+            if (o.has("service") && o.getString("service") != baseUrl) return AccountState()
+            val token = if (o.has("sealed")) protection.open(o.getString("sealed")) else o.optString("token")
+            if (token.isEmpty()) return AccountState()
+            if (!o.has("sealed")) {
+                o.put("service", baseUrl).put("sealed", protection.seal(token))
+                o.remove("token")
+                JsonFile.write(file, o.toString())
+            }
             val userObj = o.optJSONObject("user")
             val codesArr = o.optJSONArray("cloudCodes")
             val codes = buildSet {
@@ -114,82 +126,127 @@ class AccountStore(context: Context) {
     }
 
     private fun persist(token: String, user: AccountUser?, cloudCodes: Set<String> = _flow.value.cloudCodes) {
+        if (user == null) {
+            android.util.AtomicFile(file).delete()
+            android.util.AtomicFile(covers).delete()
+            app.airhand.android.host.HostService.setAccountId(null)
+            return
+        }
         val o = JSONObject()
-            .put("token", token)
-            .put("user", user?.toJson() ?: JSONObject.NULL)
+            .put("service", baseUrl)
+            .put("sealed", protection.seal(token))
+            .put("user", user.toJson())
             .put("cloudCodes", JSONArray(cloudCodes.toList()))
         JsonFile.write(file, o.toString())
-        app.airhand.android.host.HostService.setAccountId(user?.id?.toString())
+        app.airhand.android.host.HostService.setAccountId(user.id.toString())
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
-        if (baseUrl.isEmpty()) throw IllegalStateException("未配置账户服务器地址（AIRHAND_ACCOUNT_URL）")
-        val conn = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 12_000
-            readTimeout = 12_000
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            val tok = _flow.value.token
-            if (tok.isNotEmpty()) setRequestProperty("Authorization", "Bearer $tok")
-            if (body != null) {
-                doOutput = true
-                outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    @Synchronized
+    private fun restoreCovers() {
+        if (restored) return
+        restored = true
+        val snapshot = _flow.value
+        if (snapshot.user == null || covers.length() > 5 * 1024 * 1024) return
+        val cached = runCatching {
+            val data = JSONObject(protection.open(JsonFile.read(covers) ?: return))
+            if (data.getLong("owner") != snapshot.user.id || data.getString("service") != baseUrl) return
+            val images = data.getJSONObject("images")
+            images.keys().asSequence().associateWith { images.getString(it) }
+        }.getOrNull() ?: return
+        _flow.compareAndSet(snapshot, snapshot.copy(wallpapers = cached))
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        token: String = _flow.value.token,
+    ): JSONObject {
+        require(baseUrl.startsWith("https://")) { "账户连接需要 HTTPS" }
+        val conn = URL("$baseUrl$path").openConnection() as HttpsURLConnection
+        try {
+            conn.requestMethod = method
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 12_000
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
+            val bytes = body?.toString()?.toByteArray() ?: byteArrayOf()
+            if (token.isNotEmpty() || path == "/api/auth/login" || path == "/api/auth/register") {
+                protection.sign(conn, path, token, bytes)
             }
+            if (body != null) {
+                conn.doOutput = true
+                conn.outputStream.use { it.write(bytes) }
+            }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val error = runCatching { JSONObject(text).getString("error") }.getOrNull()
+                throw AccountHttpException(status, error ?: "请求失败 ($status)")
+            }
+            return JSONObject(text)
+        } finally {
+            conn.disconnect()
         }
-        val status = conn.responseCode
-        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
-        if (status !in 200..299) {
-            throw AccountHttpException(status, json.optString("error").ifBlank { "请求失败 ($status)" })
-        }
-        return json
     }
 
     suspend fun init() = withContext(Dispatchers.IO) {
         if (baseUrl.isEmpty()) return@withContext
-        runCatching {
-            val h = request("GET", "/health")
-            _flow.value = _flow.value.copy(smtpConfigured = h.optBoolean("smtp"))
-        }
-        if (_flow.value.token.isEmpty()) return@withContext
-        runCatching {
-            val res = request("GET", "/api/auth/me")
-            val u = AccountUser.parse(res.getJSONObject("user"))
-            persist(_flow.value.token, u)
-            _flow.value = _flow.value.copy(user = u, smtpConfigured = res.optBoolean("smtp"))
-        }.onFailure { err ->
-            if (err is AccountHttpException && err.status == 401) {
-                persist("", null)
-                _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
+        val snapshot = _flow.value
+        restoreCovers()
+        val token = snapshot.token
+        try {
+            val res = request("GET", if (token.isEmpty()) "/health" else "/api/auth/me", token = token)
+            synchronized(this@AccountStore) {
+                if (_flow.value.token == token) {
+                    val user = res.optJSONObject("user")?.let(AccountUser::parse)
+                    if (user != null) persist(token, user)
+                    _flow.value = _flow.value.copy(user = user, smtpConfigured = res.optBoolean("smtp"))
+                }
             }
+        } catch (e: AccountHttpException) {
+            if (e.status == 401) clearSession(token)
+        } catch (_: Exception) {
+            // A temporary Keystore or service failure must not break the home screen.
         }
+    }
+
+    @Synchronized
+    private fun clearSession(token: String) {
+        if (_flow.value.token != token) return
+        persist("", null)
+        _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
+    }
+
+    @Synchronized
+    private fun signedIn(res: JSONObject): AccountUser {
+        val token = res.getString("token")
+        val user = AccountUser.parse(res.getJSONObject("user"))
+        persist(token, user, emptySet())
+        _flow.value = AccountState(token = token, user = user, smtpConfigured = res.optBoolean("smtp"))
+        return user
     }
 
     suspend fun login(account: String, password: String): AccountUser = withContext(Dispatchers.IO) {
         val res = request("POST", "/api/auth/login", JSONObject().put("account", account.trim()).put("password", password))
-        val token = res.getString("token")
-        val u = AccountUser.parse(res.getJSONObject("user"))
-        persist(token, u)
-        _flow.value = _flow.value.copy(token = token, user = u, smtpConfigured = res.optBoolean("smtp"))
-        u
+        signedIn(res)
     }
 
     suspend fun register(username: String, password: String, email: String): AccountUser = withContext(Dispatchers.IO) {
         val body = JSONObject().put("username", username.trim()).put("password", password)
         if (email.trim().isNotEmpty()) body.put("email", email.trim())
         val res = request("POST", "/api/auth/register", body)
-        val token = res.getString("token")
-        val u = AccountUser.parse(res.getJSONObject("user"))
-        persist(token, u)
-        _flow.value = _flow.value.copy(token = token, user = u, smtpConfigured = res.optBoolean("smtp"))
-        u
+        signedIn(res)
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {
-        if (_flow.value.token.isNotEmpty()) runCatching { request("POST", "/api/auth/logout", JSONObject()) }
-        persist("", null)
-        _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
+        val token = _flow.value.token
+        clearSession(token)
+        if (token.isNotEmpty()) runCatching { request("POST", "/api/auth/logout", JSONObject(), token) }
+        Unit
     }
 
     suspend fun sendEmailCode(email: String, purpose: String): Int = withContext(Dispatchers.IO) {
@@ -205,12 +262,18 @@ class AccountStore(context: Context) {
         )
     }
 
-    suspend fun bindEmail(email: String, code: String): AccountUser = withContext(Dispatchers.IO) {
-        val res = request("POST", "/api/account/email", JSONObject().put("email", email.trim()).put("code", code.trim()))
-        val u = AccountUser.parse(res.getJSONObject("user"))
-        persist(_flow.value.token, u)
-        _flow.value = _flow.value.copy(user = u)
-        u
+    suspend fun bindEmail(email: String, code: String, password: String): AccountUser = withContext(Dispatchers.IO) {
+        val token = _flow.value.token
+        val body = JSONObject().put("email", email.trim()).put("code", code.trim()).put("password", password)
+        val res = request("POST", "/api/account/email", body, token)
+        val user = AccountUser.parse(res.getJSONObject("user"))
+        synchronized(this@AccountStore) {
+            if (_flow.value.token == token) {
+                persist(token, user)
+                _flow.value = _flow.value.copy(user = user)
+            }
+        }
+        user
     }
 
     suspend fun changePassword(oldPassword: String, newPassword: String) = withContext(Dispatchers.IO) {
@@ -227,8 +290,18 @@ class AccountStore(context: Context) {
         localCode: String?,
         localName: String,
     ) = withContext(Dispatchers.IO) {
-        if (_flow.value.token.isEmpty() || _flow.value.user == null || baseUrl.isEmpty()) return@withContext
-        _flow.value = _flow.value.copy(syncing = true)
+        restoreCovers()
+        val snapshot = _flow.value
+        val user = snapshot.user ?: return@withContext
+        if (snapshot.token.isEmpty() || baseUrl.isEmpty()) return@withContext
+        syncLock.lock()
+        if (_flow.value.token != snapshot.token) {
+            syncLock.unlock()
+            return@withContext
+        }
+        synchronized(this@AccountStore) {
+            if (_flow.value.token == snapshot.token) _flow.value = _flow.value.copy(syncing = true)
+        }
         try {
             val localList = deviceStore.flow.value
             val arr = JSONArray()
@@ -254,11 +327,13 @@ class AccountStore(context: Context) {
                         .put("isSelf", true),
                 )
             }
-            val res = request("POST", "/api/devices/sync", JSONObject().put("devices", arr))
-            val cloud = res.optJSONArray("devices") ?: JSONArray()
+            val res = request("POST", "/api/devices/sync", JSONObject().put("devices", arr), snapshot.token)
+            val cloud = res.getJSONArray("devices")
+            if (_flow.value.token != snapshot.token) return@withContext
             val wpMap = mutableMapOf<String, String>()
             val codeSet = mutableSetOf<String>()
             for (i in 0 until cloud.length()) {
+                if (_flow.value.token != snapshot.token) return@withContext
                 val o = cloud.optJSONObject(i) ?: continue
                 val srv = o.optString("server").trim()
                 val code = o.optString("code").trim()
@@ -286,10 +361,24 @@ class AccountStore(context: Context) {
                     )
                 }
             }
-            _flow.value = _flow.value.copy(syncing = false, lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap, cloudCodes = codeSet)
-            persist(_flow.value.token, _flow.value.user, codeSet)
+            synchronized(this@AccountStore) {
+                if (_flow.value.token != snapshot.token) return@withContext
+                val current = _flow.value
+                _flow.value = current.copy(lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap, cloudCodes = codeSet)
+                persist(current.token, current.user, codeSet)
+                if (current.wallpapers != wpMap) runCatching {
+                    val data = JSONObject().put("owner", user.id).put("service", baseUrl).put("images", JSONObject(wpMap))
+                    JsonFile.write(covers, protection.seal(data.toString()))
+                }
+            }
+        } catch (e: AccountHttpException) {
+            if (e.status == 401) clearSession(snapshot.token)
+            throw e
         } finally {
-            if (_flow.value.syncing) _flow.value = _flow.value.copy(syncing = false)
+            synchronized(this@AccountStore) {
+                if (_flow.value.token == snapshot.token) _flow.value = _flow.value.copy(syncing = false)
+            }
+            syncLock.unlock()
         }
     }
 }

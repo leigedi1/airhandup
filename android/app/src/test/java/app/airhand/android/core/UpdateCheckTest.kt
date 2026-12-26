@@ -51,6 +51,19 @@ class UpdateCheckTest {
     private fun picked(l: JSONArray, c: UpdateChannel, current: String) = UpdateCheck.pick(l, c, v(current), repo)?.version
 
     @Test
+    fun androidBuildNumberIsIndependentOfTheReleaseTag() {
+        val entry = release("v1.0.11", false)
+        val apk = entry.getJSONArray("assets").getJSONObject(1)
+        apk.put("name", "Airhandup_1.0.10_android.apk").put("label", "Android 1.0.10 (versionCode=1001100)")
+        fun candidate(code: Int) = UpdateCheck.pick(
+            JSONArray().put(entry), UpdateChannel.STABLE, v("1.0.10"), repo, currentCode = code,
+        )
+        assertEquals("1.0.10", candidate(1001099)?.version)
+        assertNull(candidate(1001100))
+        assertNull(candidate(1001101))
+    }
+
+    @Test
     fun versions() {
         assertTrue(v("0.4.1") > v("0.4.1-rc.10"))
         assertTrue(v("0.4.1-rc.10") > v("0.4.1-rc.9"))

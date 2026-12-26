@@ -147,7 +147,7 @@ export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
           const isSelected = r.server === selected;
           const builtin = isBuiltinServer(r.server, defaultServer);
           const inUse = sessions.some((s) => s.server === r.server);
-          const label = builtin ? "内置默认服务器" : i === 0 ? r.name || t("server.primary") : r.name || r.server;
+          const label = builtin ? "内置服务器" : i === 0 ? r.name || t("server.primary") : r.name || r.server;
           return (
             <li key={r.server} className={`uu-relay-item ${isSelected ? "active" : ""}`}>
               <button
@@ -161,7 +161,7 @@ export function QuickRelayPopover({ onClose }: { onClose: () => void }) {
                 <span className={`dot ${st}`} />
                 <span className="uu-relay-item-meta">
                   <span className="uu-relay-item-name ellipsis">{label}</span>
-                  <span className="uu-relay-item-addr mono ellipsis">{builtin ? "地址与证书已隐藏" : r.server}</span>
+                  <span className="uu-relay-item-addr mono ellipsis">{builtin ? "地址和证书不可编辑" : r.server}</span>
                 </span>
                 {isSelected && <IconCheck size={14} className="uu-relay-check" />}
               </button>

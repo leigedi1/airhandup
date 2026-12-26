@@ -267,12 +267,14 @@ export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevic
 
 /** 与账户服务器同步设备列表并按 (server, name) 去重，避免卸载重装后出现重名设备 */
 export async function syncAccountDevices(): Promise<void> {
-  if (!accountStore.get().user) return;
+  const session = accountStore.get().token;
+  if (!session) return;
   const st = store.get();
   const relay = selectedRelay(st);
   const host = st.host;
   const hostName = st.app?.hostname ?? "";
-  const wallpaper = await getLocalOsWallpaperDataUrl();
+  const wallpaper = host?.runtime === "running" && host.code ? await getLocalOsWallpaperDataUrl() : "";
+  if (session !== accountStore.get().token) return;
   const localHost =
     host?.runtime === "running" && host.code && relay.server
       ? {

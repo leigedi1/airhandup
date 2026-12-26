@@ -32,11 +32,11 @@ export function SessionOverlay({ s }: { s: Session }) {
           {needsPairing ? <IconKey size={26} /> : <IconWarn size={26} />}
           <h2 className="overlay-title">
             {needsPairing ? <label htmlFor={id}>{t("connect.pairing")}</label>
-              : allowTakeover ? "对方设备已经被控制，是否接管？"
+              : allowTakeover ? "接管这台设备？"
               : t(s.retries > 0 ? "session.reconnectFailed" : "session.lost")}
           </h2>
           <p className="muted" id={`${id}-detail`} role="status">
-            {allowTakeover ? "点击“是，接管控制”将断开另一台设备的连接并由本机接管。" : (reason || t("session.ended"))}
+            {allowTakeover ? "接管后，另一台设备会断开连接。" : (reason || t("session.ended"))}
           </p>
           {needsPairing && (
             <input id={id} name="pairing" className="pairing-input" value={pairing} autoFocus required
@@ -46,7 +46,7 @@ export function SessionOverlay({ s }: { s: Session }) {
           <div className="overlay-actions">
             <button type="submit" className="primary-btn" disabled={needsPairing && !validPairing(pairing)}>
               <IconRefresh size={16} />
-              {allowTakeover ? "是，接管控制" : t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
+              {allowTakeover ? "接管" : t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
             </button>
             {close}
           </div>

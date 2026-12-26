@@ -117,7 +117,10 @@ data class UpdateRelease(
     val sha256: String?,
     /** 同一个发布里的 SHA256SUMS.txt */
     val sums: String?,
-)
+    val versionCode: Int? = null,
+) {
+    val displayVersion: String get() = versionCode?.let { "$version ($it)" } ?: version
+}
 
 /** 为什么没能更新 */
 sealed interface UpdateProblem {
@@ -171,7 +174,14 @@ object UpdateCheck {
     private fun isSha256(s: String) = s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' }
 
     /** 从 GitHub API 回答的发布列表里挑出这个通道上比 [current] 新、有 APK 的最新版本。文件必须在 [repo] 的下载地址下面 */
-    fun pick(releases: JSONArray, channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = ASSET_SUFFIX): UpdateRelease? {
+    fun pick(
+        releases: JSONArray,
+        channel: UpdateChannel,
+        current: AppVersion,
+        repo: String,
+        suffix: String = ASSET_SUFFIX,
+        currentCode: Int = BuildConfig.VERSION_CODE,
+    ): UpdateRelease? {
         val download = "https://github.com/$repo/releases/download/"
         val pages = "https://github.com/$repo/releases/"
         var best: Pair<AppVersion, UpdateRelease>? = null
@@ -179,17 +189,32 @@ object UpdateCheck {
             val r = releases.optJSONObject(i) ?: continue
             if (r.optBoolean("draft")) continue
             val tag = r.optString("tag_name")
-            val v = tag.takeIf { it.startsWith("v") }?.let { AppVersion.parse(it) } ?: continue
-            val pre = r.optBoolean("prerelease") || v.prerelease
-            if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
-            if (best != null && v <= best.first) continue
-            val nameUp = "Airhandup_${v}_$suffix"
-            val nameOld = "Airhand_${v}_$suffix"
-            val assets = r.optJSONArray("assets") ?: JSONArray()
-            fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                .firstOrNull { it.optString("name") == n && it.optString("browser_download_url").startsWith(download) }
-            val apk = asset(nameUp) ?: asset(nameOld) ?: continue
+            val tagVersion = tag.takeIf { it.startsWith("v") }?.let { AppVersion.parse(it) } ?: continue
+            val assets = r.optJSONArray("assets") ?: continue
+            val files = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                .filter { it.optString("browser_download_url").startsWith(download) }
+            fun asset(n: String) = files.firstOrNull { it.optString("name") == n }
+            // 联合发布的标签只供旧客户端发现更新。新版使用 APK 自己的版本名和版本码。
+            val apk = files.firstOrNull {
+                val name = it.optString("name")
+                name.startsWith("Airhandup_") && name.endsWith("_$suffix") && it.optString("label").contains("versionCode=")
+            } ?: asset("Airhandup_${tagVersion}_$suffix") ?: asset("Airhand_${tagVersion}_$suffix") ?: continue
             val name = apk.optString("name")
+            val v = AppVersion.parse(name.substringAfter('_').removeSuffix("_$suffix")) ?: continue
+            if (name != "Airhandup_${v}_$suffix" && name != "Airhand_${v}_$suffix") continue
+            val label = apk.optString("label")
+            val vc = if (label.contains("versionCode=")) {
+                label.substringAfter("versionCode=").takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 } ?: continue
+            } else null
+            val pre = r.optBoolean("prerelease") || v.prerelease || tagVersion.prerelease
+            if (channel == UpdateChannel.STABLE && pre) continue
+            if (vc != null) {
+                if (vc <= currentCode) continue
+            } else if (v <= current) continue
+            val prior = best?.second?.versionCode
+            if (vc != null && prior != null) {
+                if (vc <= prior) continue
+            } else if (best != null && v <= best.first) continue
             val html = r.optString("html_url")
             best = v to UpdateRelease(
                 version = v.toString(),
@@ -200,6 +225,7 @@ object UpdateCheck {
                 size = apk.optLong("size"),
                 sha256 = digest(apk.optStringOrNull("digest")),
                 sums = asset("SHA256SUMS.txt")?.optString("browser_download_url"),
+                versionCode = vc,
             )
         }
         return best?.second
@@ -285,8 +311,8 @@ class Updater(context: Context, private val settings: SettingsStore) {
      * 首页要不要提示找到了 [release]：自动检查找到的、这次运行里还没提示过的才提示（用户在设置里自己查的就在设置里看得到）
      */
     fun announce(release: UpdateRelease): Boolean {
-        if (!lastWasAuto || announced == release.version) return false
-        announced = release.version
+        if (!lastWasAuto || announced == release.displayVersion) return false
+        announced = release.displayVersion
         return true
     }
 
@@ -481,6 +507,15 @@ class Updater(context: Context, private val settings: SettingsStore) {
             val got = md.digest().joinToString("") { "%02x".format(it) }
             if (got != expected || (r.size > 0 && received != r.size)) {
                 Log.w(TAG, "the download doesn't match the published checksum")
+                file.delete()
+                throw Corrupt()
+            }
+            @Suppress("DEPRECATION")
+            val pkg = app.packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: throw Corrupt()
+            @Suppress("DEPRECATION")
+            val vc = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
+            if (pkg.packageName != app.packageName || vc <= BuildConfig.VERSION_CODE ||
+                (r.versionCode != null && vc != r.versionCode.toLong())) {
                 file.delete()
                 throw Corrupt()
             }

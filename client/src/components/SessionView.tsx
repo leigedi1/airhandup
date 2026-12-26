@@ -713,7 +713,7 @@ function ControlCenter({
                   <span className="uu-cc-check-text">
                     <span className="uu-cc-check-title">被控端静音运行</span>
                     <span className="uu-cc-check-desc">
-                      {s.hostMute ? "被控端已静音。关闭后恢复被控端声音设置。" : "开启后自动静音被控端。"}
+                      {s.hostMute ? "对方已静音，关闭后恢复原音量。" : "让对方设备静音。"}
                     </span>
                   </span>
                 </button>
@@ -735,7 +735,7 @@ function ControlCenter({
                     <span className="uu-cc-check-text">
                       <span className="uu-cc-check-title">被控端防窥模式</span>
                       <span className="uu-cc-check-desc">
-                        {s.privacyWanted ? "被控端屏幕已防护，遮挡屏幕内容。" : "开启后遮挡被控端屏幕内容。"}
+                        {s.privacyWanted ? "对方屏幕已遮挡。" : "遮挡对方屏幕。"}
                       </span>
                     </span>
                   </button>

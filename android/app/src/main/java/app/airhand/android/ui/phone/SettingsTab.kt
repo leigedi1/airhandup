@@ -1,7 +1,16 @@
 package app.airhand.android.ui.phone
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -136,6 +145,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class SettingsCategory(val label: Int) {
+    GENERAL(R.string.settings_general),
     VIDEO(R.string.settings_media),
     INPUT(R.string.settings_input),
     TERMINAL(R.string.terminal),
@@ -143,9 +153,30 @@ internal enum class SettingsCategory(val label: Int) {
     ABOUT(R.string.settings_about),
 }
 
-/** 分类始终可见，不用退回目录再切换。连接错误和崩溃提示直接定位到相关页。 */
+private class SettingsGroup(
+    val page: SettingsCategory,
+    val title: Int,
+    vararg val labels: Int,
+    val keywords: String = "",
+    val content: @Composable () -> Unit,
+)
+
+private fun SettingsGroup.matches(ctx: android.content.Context, query: String): Boolean {
+    val text = buildString {
+        append(ctx.getString(page.label)).append(' ').append(ctx.getString(title)).append(' ').append(keywords)
+        labels.forEach { append(' ').append(ctx.getString(it)) }
+    }
+    return query.split(' ').all { text.contains(it, ignoreCase = true) }
+}
+
 @Composable
-internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
+internal fun SettingsTab(
+    modifier: Modifier,
+    snackbar: SnackbarHostState,
+    category: SettingsCategory,
+    onCategory: (SettingsCategory) -> Unit,
+    onOpenShare: () -> Unit,
+) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -159,217 +190,351 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
     var language by rememberAppLanguage()
     var dialog by remember { mutableStateOf<String?>(null) }
     var editingServer by rememberSaveable { mutableStateOf<String?>(null) }
-    val scroll = rememberSaveable(category, saver = androidx.compose.foundation.ScrollState.Saver) {
-        androidx.compose.foundation.ScrollState(0)
-    }
-    Column(modifier) {
-        SettingsTabs(category, onCategory)
-        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 24.dp)) {
-            when (category) {
-                SettingsCategory.VIDEO -> {
-                    Spacer(Modifier.height(20.dp))
-                    QualityControls(
-                        q = s.quality(),
-                        preferred = Codec.fromWire(s.codec),
-                        available = VideoDecoder.decodable,
-                        onQuality = { q -> app.updateSettings { it.withQuality(q) } },
-                        onCodec = { c -> app.updateSettings { it.copy(codec = c?.wire.orEmpty()) } },
-                    )
-                    SectionTitle(stringResource(R.string.cat_video))
-                    Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
-                        app.updateSettings { it.copy(showStats = v) }
-                    }
-                    Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
-                        app.updateSettings { it.copy(autoRotate = v) }
-                    }
-                    SectionTitle(stringResource(R.string.cat_audio))
-                    Toggle(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.play_audio), stringResource(R.string.play_audio_desc), s.audio) { v ->
-                        app.updateSettings { it.copy(audio = v) }
-                    }
-                    Toggle(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(R.string.av_sync_desc), s.avSync) { v ->
-                        app.updateSettings { it.copy(avSync = v) }
-                    }
+    val account by app.account.flow.collectAsState()
+    var search by rememberSaveable { mutableStateOf("") }
+    val query = search.trim()
+    val focus = LocalFocusManager.current
+    val groups = listOfNotNull(
+        SettingsGroup(
+            SettingsCategory.GENERAL, R.string.account_title,
+            R.string.account_login, R.string.account_password, R.string.account_email, R.string.account_sync,
+            keywords = "注册 忘记密码 登录 找回密码 sign in password",
+        ) {
+            Item(Icons.Outlined.AccountCircle, account.user?.username ?: stringResource(R.string.account_login),
+                account.user?.email.orEmpty()) {
+                dialog = "account"
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.GENERAL, R.string.settings_appearance,
+            R.string.settings_language, R.string.settings_home, R.string.settings_menu, R.string.settings_self, R.string.settings_menu_desc,
+            keywords = "壁纸 封面 风格 预览 自连 首页 列表 wallpaper cover",
+        ) {
+            Item(Icons.Outlined.Language, stringResource(R.string.settings_language), languageName(language)) { dialog = "language" }
+            Toggle(
+                Icons.Outlined.StayCurrentLandscape,
+                stringResource(R.string.settings_home),
+                "",
+                s.homeUiStyle == SessionUiStyle.UU,
+            ) { v ->
+                app.updateSettings { it.copy(homeUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
+            }
+            Toggle(
+                Icons.Outlined.StayCurrentLandscape,
+                stringResource(R.string.settings_menu),
+                stringResource(R.string.settings_menu_desc),
+                s.sessionUiStyle == SessionUiStyle.UU,
+            ) { v ->
+                app.updateSettings { it.copy(sessionUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
+            }
+            Toggle(
+                Icons.Outlined.DesktopWindows,
+                stringResource(R.string.settings_self),
+                "",
+                s.showSelfDevice,
+            ) { v ->
+                app.updateSettings { it.copy(showSelfDevice = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.GENERAL, R.string.share_title,
+            R.string.permissions, R.string.view_only, R.string.control, R.string.share_exclusive, R.string.perm_control,
+            R.string.perm_audio, R.string.perm_notifications, R.string.perm_battery, R.string.share_pairing,
+            keywords = "共享屏幕 无障碍 录屏 远程操作 通知 独占 省电 pairing accessibility",
+        ) {
+            Item(Icons.Outlined.VerifiedUser, stringResource(R.string.share_access),
+                listOf(R.string.view_only, R.string.control, R.string.permissions)
+                    .joinToString(" · ") { ctx.getString(it) }, onClick = onOpenShare)
+        },
+        SettingsGroup(
+            SettingsCategory.GENERAL, R.string.settings_data,
+            R.string.clear_devices,
+            keywords = "历史 记录 history",
+        ) {
+            Item(
+                Icons.Outlined.DeleteSweep,
+                stringResource(R.string.clear_devices),
+                stringResource(R.string.clear_devices_desc, devices.size),
+                enabled = devices.isNotEmpty(),
+            ) { dialog = "clear" }
+            Text(
+                stringResource(R.string.data_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
+            )
+        },
+        SettingsGroup(
+            SettingsCategory.VIDEO, R.string.cat_video,
+            R.string.default_quality, R.string.hud_resolution, R.string.hud_fps, R.string.hud_bitrate,
+            R.string.codec, R.string.quality_adaptive, R.string.preset_saver, R.string.preset_balanced,
+            R.string.preset_smooth, R.string.preset_hd, R.string.preset_native,
+            keywords = "FPS HEVC H264 H265 AV1 编码 解码 帧数 码率 画质 清晰度 bitrate",
+        ) {
+            QualityControls(
+                q = s.quality(),
+                preferred = Codec.fromWire(s.codec),
+                available = VideoDecoder.decodable,
+                onQuality = { q -> app.updateSettings { it.withQuality(q) } },
+                onCodec = { c -> app.updateSettings { it.copy(codec = c?.wire.orEmpty()) } },
+            )
+        },
+        SettingsGroup(
+            SettingsCategory.VIDEO, R.string.settings_display,
+            R.string.show_stats, R.string.auto_rotate,
+            keywords = "横屏 旋转 统计",
+        ) {
+            Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
+                app.updateSettings { it.copy(showStats = v) }
+            }
+            Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
+                app.updateSettings { it.copy(autoRotate = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.VIDEO, R.string.cat_audio,
+            R.string.play_audio, R.string.av_sync,
+            keywords = "声音 延迟 sound",
+        ) {
+            Toggle(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.play_audio), stringResource(R.string.play_audio_desc), s.audio) { v ->
+                app.updateSettings { it.copy(audio = v) }
+            }
+            Toggle(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(R.string.av_sync_desc), s.avSync) { v ->
+                app.updateSettings { it.copy(avSync = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.INPUT, R.string.cat_mouse_touch,
+            R.string.touch_mode, R.string.local_cursor,
+            keywords = "指针 触控板 触屏 手势 trackpad",
+        ) {
+            Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), touchModeName(s.touchMode)) { dialog = "mode" }
+            Toggle(Icons.Outlined.Mouse, stringResource(R.string.local_cursor), stringResource(R.string.local_cursor_desc), s.localCursor) { v ->
+                app.updateSettings { it.copy(localCursor = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.INPUT, R.string.scroll_section_mouse,
+            R.string.wheel_speed, R.string.wheel_mode, R.string.smooth_wheel, R.string.reverse_wheel,
+            keywords = "滚动 反向 scroll",
+        ) {
+            Item(Icons.Outlined.Speed, stringResource(R.string.wheel_speed), stringResource(R.string.percent, s.wheelSpeed)) { dialog = "wheelSpeed" }
+            Item(Icons.Outlined.Mouse, stringResource(R.string.wheel_mode), wheelModeName(s.wheelMode)) { dialog = "wheelMode" }
+            Toggle(Icons.Outlined.Gesture, stringResource(R.string.smooth_wheel), stringResource(R.string.smooth_wheel_desc), s.smoothWheel) { v ->
+                app.updateSettings { it.copy(smoothWheel = v) }
+            }
+            Toggle(Icons.Outlined.SwapVert, stringResource(R.string.reverse_wheel), stringResource(R.string.reverse_wheel_desc), s.reverseWheel) { v ->
+                app.updateSettings { it.copy(reverseWheel = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.INPUT, R.string.scroll_section_touch,
+            R.string.touch_scroll_speed, R.string.touch_scroll_fling,
+            keywords = "手势 滑动 惯性 scroll",
+        ) {
+            Item(Icons.Outlined.TouchApp, stringResource(R.string.touch_scroll_speed), stringResource(R.string.percent, s.touchScrollSpeed)) { dialog = "touchScrollSpeed" }
+            Toggle(Icons.Outlined.Gesture, stringResource(R.string.touch_scroll_fling), stringResource(R.string.touch_scroll_fling_desc), s.touchScrollFling) { v ->
+                app.updateSettings { it.copy(touchScrollFling = v) }
+            }
+        },
+        SettingsGroup(
+            SettingsCategory.INPUT, R.string.cat_keyboard,
+            R.string.double_tap_keyboard, R.string.nav_keys,
+            keywords = "虚拟键盘 导航键 游戏",
+        ) {
+            Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
+                app.updateSettings { it.copy(doubleTapKeyboard = v) }
+            }
+            Toggle(Icons.Outlined.Navigation, stringResource(R.string.nav_keys), stringResource(R.string.nav_keys_desc), s.navKeys) { v ->
+                app.updateSettings { it.copy(navKeys = v) }
+            }
+            Text(
+                stringResource(R.string.on_screen_keys_game_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
+            )
+        },
+        SettingsGroup(
+            SettingsCategory.TERMINAL, R.string.terminal,
+            R.string.terminal_font_size, R.string.terminal_auto_keyboard, R.string.terminal_haptics,
+            keywords = "字体 振动 font",
+        ) {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.terminal_font_size, s.terminalFont), modifier = Modifier.weight(1f))
+                fun resize(size: Int) {
+                    app.updateSettings { it.copy(terminalFont = size) }
+                    app.terminals.value.forEach { it.setFont(size) }
                 }
-                SettingsCategory.INPUT -> {
-                    SectionTitle(stringResource(R.string.cat_mouse_touch))
-                    Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), touchModeName(s.touchMode)) { dialog = "mode" }
-                    Toggle(Icons.Outlined.Mouse, stringResource(R.string.local_cursor), stringResource(R.string.local_cursor_desc), s.localCursor) { v ->
-                        app.updateSettings { it.copy(localCursor = v) }
-                    }
-                    SectionTitle(stringResource(R.string.scroll_section_mouse))
-                    Item(Icons.Outlined.Speed, stringResource(R.string.wheel_speed), stringResource(R.string.percent, s.wheelSpeed)) { dialog = "wheelSpeed" }
-                    Item(Icons.Outlined.Mouse, stringResource(R.string.wheel_mode), wheelModeName(s.wheelMode)) { dialog = "wheelMode" }
-                    Toggle(Icons.Outlined.Gesture, stringResource(R.string.smooth_wheel), stringResource(R.string.smooth_wheel_desc), s.smoothWheel) { v ->
-                        app.updateSettings { it.copy(smoothWheel = v) }
-                    }
-                    Toggle(Icons.Outlined.SwapVert, stringResource(R.string.reverse_wheel), stringResource(R.string.reverse_wheel_desc), s.reverseWheel) { v ->
-                        app.updateSettings { it.copy(reverseWheel = v) }
-                    }
-                    SectionTitle(stringResource(R.string.scroll_section_touch))
-                    Item(Icons.Outlined.TouchApp, stringResource(R.string.touch_scroll_speed), stringResource(R.string.percent, s.touchScrollSpeed)) { dialog = "touchScrollSpeed" }
-                    Toggle(Icons.Outlined.Gesture, stringResource(R.string.touch_scroll_fling), stringResource(R.string.touch_scroll_fling_desc), s.touchScrollFling) { v ->
-                        app.updateSettings { it.copy(touchScrollFling = v) }
-                    }
-                    SectionTitle(stringResource(R.string.cat_keyboard))
-                    Toggle(
-                        Icons.Outlined.StayCurrentLandscape,
-                        "新版设备主页界面",
-                        "开启后使用分组卡片与壁纸预览详情页；关闭后恢复原版列表",
-                        s.homeUiStyle == SessionUiStyle.UU,
-                    ) { v ->
-                        app.updateSettings { it.copy(homeUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
-                    }
-                    Toggle(
-                        Icons.Outlined.StayCurrentLandscape,
-                        "UU 风格远程菜单",
-                        "开启后手机端使用右侧常驻栏，平板端使用可吸附悬浮按钮；关闭后使用原版侧栏菜单",
-                        s.sessionUiStyle == SessionUiStyle.UU,
-                    ) { v ->
-                        app.updateSettings { it.copy(sessionUiStyle = if (v) SessionUiStyle.UU else SessionUiStyle.CLASSIC) }
-                    }
-                    Toggle(
-                        Icons.Outlined.DesktopWindows,
-                        "在设备列表中显示本机",
-                        "关闭时自动隐藏本机，避免自己连接自己；需要本机自连时可开启",
-                        s.showSelfDevice,
-                    ) { v ->
-                        app.updateSettings { it.copy(showSelfDevice = v) }
-                    }
-                    Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
-                        app.updateSettings { it.copy(doubleTapKeyboard = v) }
-                    }
-                    Toggle(Icons.Outlined.Navigation, stringResource(R.string.nav_keys), stringResource(R.string.nav_keys_desc), s.navKeys) { v ->
-                        app.updateSettings { it.copy(navKeys = v) }
-                    }
-                    Text(
-                        stringResource(R.string.on_screen_keys_game_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
-                    )
+                IconButton(enabled = s.terminalFont > Settings.TERMINAL_FONT_MIN, onClick = { resize(s.terminalFont - 1) }) {
+                    Icon(Icons.Outlined.Remove, stringResource(R.string.terminal_font_smaller))
                 }
-                SettingsCategory.TERMINAL -> {
-                    SectionTitle(stringResource(R.string.terminal))
-                    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.terminal_font_size, s.terminalFont), modifier = Modifier.weight(1f))
-                        fun resize(size: Int) {
-                            app.updateSettings { it.copy(terminalFont = size) }
-                            app.terminals.value.forEach { it.setFont(size) }
-                        }
-                        IconButton(enabled = s.terminalFont > Settings.TERMINAL_FONT_MIN, onClick = { resize(s.terminalFont - 1) }) {
-                            Icon(Icons.Outlined.Remove, stringResource(R.string.terminal_font_smaller))
-                        }
-                        IconButton(enabled = s.terminalFont < Settings.TERMINAL_FONT_MAX, onClick = { resize(s.terminalFont + 1) }) {
-                            Icon(Icons.Outlined.Add, stringResource(R.string.terminal_font_larger))
-                        }
-                    }
-                    Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("~ $ echo Airhandup\nAirhandup\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
-                            lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
-                    }
-                    Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
-                        app.updateSettings { it.copy(terminalAutoKeyboard = v) }
-                    }
-                    Toggle(Icons.Outlined.Vibration, stringResource(R.string.terminal_haptics), stringResource(R.string.terminal_haptics_desc), s.terminalHaptics) { v ->
-                        app.updateSettings { it.copy(terminalHaptics = v) }
-                    }
-                    SectionTitle(stringResource(R.string.menu_help))
-                    Text(stringResource(R.string.terminal_help), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
+                IconButton(enabled = s.terminalFont < Settings.TERMINAL_FONT_MAX, onClick = { resize(s.terminalFont + 1) }) {
+                    Icon(Icons.Outlined.Add, stringResource(R.string.terminal_font_larger))
                 }
-                SettingsCategory.NETWORK_DEVICE -> {
-                    SectionTitle(stringResource(R.string.settings_server))
-                    for (relay in s.servers) {
-                        val selected = relay == s.selectedRelay
-                        val builtin = isBuiltinServer(relay.server)
-                        val label = when {
-                            builtin -> "内置默认服务器"
-                            relay.server == s.server -> stringResource(R.string.server_primary)
-                            else -> relay.label
-                        }
-                        val detail = if (builtin) {
-                            listOfNotNull(
-                                "地址与证书已隐藏（内置节点）",
-                                if (selected) Messages.server(ctx, server) else null,
-                            ).joinToString("\n")
-                        } else {
-                            listOfNotNull(
-                                relay.server.takeUnless { it == label },
-                                if (selected) Messages.server(ctx, server) else null,
-                                when {
-                                    relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
-                                    relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
-                                    else -> stringResource(R.string.fingerprint_none)
-                                },
-                            ).joinToString("\n")
-                        }
-                        Item(Icons.Outlined.Dns, label, detail) { editingServer = relay.server }
-                    }
-                    if (s.relays.size < Relay.MAX_EXTRA) {
-                        TextButton(onClick = { editingServer = "" }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Icon(Icons.Outlined.Add, null)
-                            Text(stringResource(R.string.server_add))
-                        }
-                    }
-                    Text(
-                        stringResource(R.string.server_multi_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    )
-
-                    Item(Icons.Outlined.Speed, stringResource(R.string.route_preference), stringResource(Messages.routeName(s.route))) { dialog = "route" }
-                    SectionTitle(stringResource(R.string.settings_this_device))
-                    Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), app.settings.deviceName()) { dialog = "name" }
-                    val saved = host.code ?: app.hostCodes.load()?.code?.toString()
-                    Item(
-                        Icons.Outlined.Refresh,
-                        stringResource(R.string.share_new_code),
-                        if (saved != null) stringResource(R.string.settings_current_code, Code.format(saved)) else stringResource(R.string.settings_no_code),
-                        enabled = saved != null,
-                    ) { dialog = "newCode" }
-                    Item(
-                        Icons.Outlined.VerifiedUser,
-                        stringResource(R.string.settings_paired),
-                        if (paired > 0) pluralStringResource(R.plurals.settings_paired_count, paired, paired) else stringResource(R.string.settings_paired_none),
-                        enabled = paired > 0,
-                    ) { dialog = "forgetPaired" }
+            }
+            Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+                Text("~ $ echo Airhandup\nAirhandup\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
+                    lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
+            }
+            Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
+                app.updateSettings { it.copy(terminalAutoKeyboard = v) }
+            }
+            Toggle(Icons.Outlined.Vibration, stringResource(R.string.terminal_haptics), stringResource(R.string.terminal_haptics_desc), s.terminalHaptics) { v ->
+                app.updateSettings { it.copy(terminalHaptics = v) }
+            }
+        },
+        SettingsGroup(SettingsCategory.TERMINAL, R.string.menu_help, R.string.terminal_help) {
+            Text(stringResource(R.string.terminal_help), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
+        },
+        SettingsGroup(
+            SettingsCategory.NETWORK_DEVICE, R.string.settings_server,
+            R.string.server_add, R.string.server_primary, R.string.server_fingerprint,
+            R.string.route_preference,
+            keywords = "中转 节点 证书 直连 路由 relay p2p",
+        ) {
+            for (relay in s.servers) {
+                val selected = relay == s.selectedRelay
+                val builtin = isBuiltinServer(relay.server)
+                val label = when {
+                    builtin -> "内置服务器"
+                    relay.server == s.server -> stringResource(R.string.server_primary)
+                    else -> relay.label
                 }
-                SettingsCategory.ABOUT -> {
-                    SectionTitle(stringResource(R.string.settings_general))
-                    Item(Icons.Outlined.Language, stringResource(R.string.settings_language), languageName(language)) { dialog = "language" }
-                    SectionTitle(stringResource(R.string.settings_data))
-                    Item(
-                        Icons.Outlined.DeleteSweep,
-                        stringResource(R.string.clear_devices),
-                        stringResource(R.string.clear_devices_desc, devices.size),
-                        enabled = devices.isNotEmpty(),
-                    ) { dialog = "clear" }
-                    Text(
-                        stringResource(R.string.data_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
-                    )
-
-                    SectionTitle(stringResource(R.string.settings_about))
-                    Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion()))
-                    Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
-                    Item(Icons.Outlined.Link, "GitHub (Airhandup)", FORK_URL) { openUrl(ctx, FORK_URL) }
-                    if (app.updater.enabled) {
-                        UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
-                            app.updateSettings { it.copy(checkUpdates = v) }
-                        }
-                    }
-                    Item(
-                        Icons.Outlined.BugReport,
-                        stringResource(R.string.crash_log),
-                        if (crashes.count == 0) {
-                            stringResource(R.string.crash_log_none)
-                        } else {
-                            pluralStringResource(R.plurals.crash_log_count, crashes.count, crashes.count, Messages.ago(ctx, crashes.latest))
+                val detail = if (builtin) {
+                    listOfNotNull(
+                        "地址和证书不可编辑",
+                        if (selected) Messages.server(ctx, server) else null,
+                    ).joinToString("\n")
+                } else {
+                    listOfNotNull(
+                        relay.server.takeUnless { it == label },
+                        if (selected) Messages.server(ctx, server) else null,
+                        when {
+                            relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
+                            relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
+                            else -> stringResource(R.string.fingerprint_none)
                         },
-                        enabled = crashes.count > 0,
-                    ) { dialog = "crashLog" }
+                    ).joinToString("\n")
+                }
+                Item(Icons.Outlined.Dns, label, detail) { editingServer = relay.server }
+            }
+            if (s.relays.size < Relay.MAX_EXTRA) {
+                TextButton(onClick = { editingServer = "" }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Icon(Icons.Outlined.Add, null)
+                    Text(stringResource(R.string.server_add))
+                }
+            }
+            Text(
+                stringResource(R.string.server_multi_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+
+            Item(Icons.Outlined.Speed, stringResource(R.string.route_preference), stringResource(Messages.routeName(s.route))) { dialog = "route" }
+        },
+        SettingsGroup(
+            SettingsCategory.NETWORK_DEVICE, R.string.settings_this_device,
+            R.string.device_name, R.string.share_new_code, R.string.settings_paired,
+            keywords = "配对码 控制码 改名",
+        ) {
+            Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), app.settings.deviceName()) { dialog = "name" }
+            val saved = host.code ?: app.hostCodes.load()?.code?.toString()
+            Item(
+                Icons.Outlined.Refresh,
+                stringResource(R.string.share_new_code),
+                if (saved != null) stringResource(R.string.settings_current_code, Code.format(saved)) else stringResource(R.string.settings_no_code),
+                enabled = saved != null,
+            ) { dialog = "newCode" }
+            Item(
+                Icons.Outlined.VerifiedUser,
+                stringResource(R.string.settings_paired),
+                if (paired > 0) pluralStringResource(R.plurals.settings_paired_count, paired, paired) else stringResource(R.string.settings_paired_none),
+                enabled = paired > 0,
+            ) { dialog = "forgetPaired" }
+        },
+        SettingsGroup(
+            SettingsCategory.ABOUT, R.string.settings_about,
+            R.string.version,
+            keywords = "GitHub Airhandup",
+        ) {
+            Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Native.protocolVersion()))
+            Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
+            Item(Icons.Outlined.Link, "GitHub (Airhandup)", FORK_URL) { openUrl(ctx, FORK_URL) }
+        },
+        if (app.updater.enabled) SettingsGroup(SettingsCategory.ABOUT, R.string.update_title,
+            R.string.update_channel, R.string.update_auto, R.string.update_check, R.string.update_proxy, R.string.update_notes,
+            keywords = "下载 升级 安装 update",
+        ) {
+            UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
+                app.updateSettings { it.copy(checkUpdates = v) }
+            }
+        } else null,
+        SettingsGroup(
+            SettingsCategory.ABOUT, R.string.settings_diagnostics,
+            R.string.crash_log,
+            keywords = "闪退 日志 crash",
+        ) {
+            Item(
+                Icons.Outlined.BugReport,
+                stringResource(R.string.crash_log),
+                if (crashes.count == 0) {
+                    stringResource(R.string.crash_log_none)
+                } else {
+                    pluralStringResource(R.plurals.crash_log_count, crashes.count, crashes.count, Messages.ago(ctx, crashes.latest))
+                },
+                enabled = crashes.count > 0,
+            ) { dialog = "crashLog" }
+        },
+    )
+    val results = groups.filter { if (query.isBlank()) it.page == category else it.matches(ctx, query) }
+    fun clearSearch() {
+        search = ""
+        focus.clearFocus()
+    }
+    BackHandler(search.isNotEmpty()) { clearSearch() }
+    Column(modifier) {
+        TextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text(stringResource(R.string.settings_search)) },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (search.isEmpty()) null else {
+                { IconButton(onClick = ::clearSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.clear)) } }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+        )
+        if (query.isEmpty()) SettingsTabs(category, onCategory)
+        key(category, query) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                if (results.isEmpty()) Text(
+                    stringResource(R.string.settings_no_results), Modifier.padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (group in results) {
+                    val title = stringResource(group.title)
+                    val page = stringResource(group.page.label)
+                    if (title != page || query.isNotEmpty()) {
+                        SectionTitle(if (query.isEmpty() || page == title) title else "$page  ›  $title")
+                    } else Spacer(Modifier.height(14.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Column(Modifier.padding(vertical = 8.dp)) { group.content() }
+                    }
                 }
             }
         }
@@ -379,6 +544,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
         ServerDialog(s, address.takeIf { it.isNotEmpty() }, onDismiss = { editingServer = null })
     }
     when (dialog) {
+        "account" -> AccountDialog(onDismiss = { dialog = null })
         "route" -> ChoiceDialog(
             title = stringResource(R.string.route_preference),
             options = RoutePolicy.entries,
@@ -646,8 +812,8 @@ private fun UpdateItems(
     val title = when {
         state is UpdateState.Installing -> stringResource(R.string.update_continue)
         state is UpdateState.Downloading -> stringResource(R.string.update_title)
-        release != null && manual -> stringResource(R.string.update_download, release.version)
-        release != null -> stringResource(R.string.update_install, release.version)
+        release != null && manual -> stringResource(R.string.update_download, release.displayVersion)
+        release != null -> stringResource(R.string.update_install, release.displayVersion)
         else -> stringResource(R.string.update_check)
     }
     val retry = stringResource(R.string.update_retry)
@@ -709,7 +875,7 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
         if (confirmDelete) {
             ConfirmDialog(
                 title = stringResource(R.string.server_remove),
-                text = "确定要删除内置默认服务器吗？删除后需手动添加其他中转服务器才能连接。",
+                text = "删除后，需要添加其他中转服务器才能连接。",
                 confirm = stringResource(R.string.server_remove),
                 destructive = true,
                 onDismiss = { confirmDelete = false },
@@ -723,11 +889,11 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
         val inUse = app.serverInUse(original)
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("内置默认服务器") },
+            title = { Text("内置服务器") },
             text = {
                 Text(
-                    if (inUse) "该节点正在使用中。为保护服务器安全，地址与证书已隐藏且不可修改。"
-                    else "为保护服务器安全，内置默认服务器的地址与证书已隐藏且不可修改，你可以删除此节点。",
+                    if (inUse) "正在使用内置服务器，地址和证书无法修改。"
+                    else "内置服务器的地址和证书无法修改。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -834,8 +1000,10 @@ private fun Item(
 ) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(value, color = if (warn) Brand.warn else Color.Unspecified, maxLines = 3) },
-        leadingContent = { Icon(icon, null) },
+        supportingContent = if (value.isBlank()) null else {
+            { Text(value, color = if (warn) Brand.warn else Color.Unspecified, maxLines = 3) }
+        },
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
         trailingContent = if (onClick != null && enabled) {
             { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null,
@@ -870,20 +1038,20 @@ internal fun SettingRow(
     val colors = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val showIcon = maxWidth >= 200.dp * LocalDensity.current.fontScale
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (showIcon) {
-                    Icon(icon, null, tint = colors.onSurfaceVariant)
+                    Icon(icon, null, tint = colors.primary)
                     Spacer(Modifier.width(16.dp))
                 }
                 Text(title, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
                 trailing()
             }
         }
-        Text(desc, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.warn) }
     }
 }

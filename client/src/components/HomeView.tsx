@@ -353,12 +353,12 @@ export function HomeView() {
             <div className="overlay-card">
               <IconWarn size={26} />
               <h2 className="overlay-title">
-                {allowTakeover ? "对方设备已经被控制，是否接管？" : "无法连接"}
+                {allowTakeover ? "接管这台设备？" : "无法连接"}
               </h2>
               <p className="muted">
                 {allowTakeover
-                  ? "点击“是，接管控制”将断开另一台设备的连接并由本机接管。"
-                  : "对方设备正在被其他设备控制"}
+                  ? "接管后，另一台设备会断开连接。"
+                  : "已有其他设备在控制这台电脑。"}
               </p>
               <div className="overlay-actions">
                 {allowTakeover ? (
@@ -379,7 +379,7 @@ export function HomeView() {
                         }
                       }}
                     >
-                      是，接管控制
+                      接管
                     </button>
                     <button type="button" className="ghost-btn" onClick={() => store.patchDraft({ error: null })}>
                       取消

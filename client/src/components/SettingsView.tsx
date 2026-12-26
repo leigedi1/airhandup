@@ -141,6 +141,7 @@ function AccountPage() {
 
   const [email, setEmail] = useState(user?.email ?? "");
   const [code, setCode] = useState("");
+  const [emailPassword, setEmailPassword] = useState("");
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -164,7 +165,6 @@ function AccountPage() {
         <Group>
           <Row
             title="尚未登录"
-            desc="登录后可跨设备自动同步你的设备列表与桌面壁纸预览。"
           >
             <button type="button" className="primary-btn small" onClick={accountStore.openModal}>
               登录 / 注册
@@ -204,9 +204,10 @@ function AccountPage() {
     }
     setBusy(true);
     try {
-      await bindEmail(email, code || undefined);
+      await bindEmail(email, code, emailPassword);
+      setEmailPassword("");
       setCode("");
-      setMsg({ kind: "ok", text: "邮箱绑定已更新" });
+      setMsg({ kind: "ok", text: "邮箱已更新" });
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -218,7 +219,7 @@ function AccountPage() {
     e.preventDefault();
     setMsg(null);
     if (!pw.ok) {
-      setMsg({ kind: "error", text: "新密码需为 8~32 位，且同时包含大写和小写字母" });
+      setMsg({ kind: "error", text: "新密码需为 8–32 位，包含大小写字母" });
       return;
     }
     setBusy(true);
@@ -226,7 +227,7 @@ function AccountPage() {
       await changePassword(oldPassword, newPassword);
       setOldPassword("");
       setNewPassword("");
-      setMsg({ kind: "ok", text: "密码修改成功" });
+      setMsg({ kind: "ok", text: "密码已修改" });
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -305,7 +306,9 @@ function AccountPage() {
               onChange={(e) => setCode(e.currentTarget.value)}
             />
           )}
-          <button type="submit" className="uu-modal-sec-btn" disabled={busy}>
+          <input type="password" placeholder="当前密码" autoComplete="current-password"
+            value={emailPassword} onChange={(e) => setEmailPassword(e.target.value)} required />
+          <button type="submit" className="uu-modal-sec-btn" disabled={busy || !emailPassword || (smtp && code.length !== 6)}>
             保存邮箱
           </button>
         </form>
@@ -329,7 +332,6 @@ function AccountPage() {
             <span className={pw.lengthOk ? "ok" : ""}>8~32 位</span>
             <span className={pw.hasUpper ? "ok" : ""}>含大写字母</span>
             <span className={pw.hasLower ? "ok" : ""}>含小写字母</span>
-            <span className="opt">特殊符号可选</span>
           </div>
           <button type="submit" className="uu-modal-sec-btn" disabled={busy}>
             更新密码
@@ -1052,9 +1054,9 @@ function ServerPage() {
           const pinned = index === 0 ? app.pinned : !!r.fingerprint;
           return (
             <Row key={r.server}
-              title={builtin ? "内置默认服务器" : index === 0 && api.serverSettings ? t("server.primary") : r.name || t("server.address")}
+              title={builtin ? "内置服务器" : index === 0 && api.serverSettings ? t("server.primary") : r.name || t("server.address")}
               desc={<>
-                <span className={builtin ? "muted" : "mono"}>{builtin ? "地址与证书已隐藏（内置节点）" : r.server}</span>
+                <span className={builtin ? "muted" : "mono"}>{builtin ? "地址和证书不可编辑" : r.server}</span>
                 {!builtin && !pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
@@ -1172,9 +1174,9 @@ function ServerForm({ original, onCancel, onSaved }: {
     };
     return (
       <div className="form">
-        <h3 className="row-title">内置默认服务器</h3>
+        <h3 className="row-title">内置服务器</h3>
         <p className="muted small">
-          为保护服务器安全，内置默认服务器的地址与证书已隐藏且不可修改，你可以删除此节点。
+          内置服务器的地址和证书无法修改。
         </p>
         {error && (
           <div className="alert bad" role="alert">
@@ -1547,7 +1549,7 @@ function UpdateButton({ u }: { u: UpdateStatus }) {
 // ───────────────────────── 关于 ─────────────────────────
 
 const PROJECT_URL = "https://github.com/sqlpxc/airhand";
-const FORK_URL = "https://github.com/leigedi1/airhand";
+const FORK_URL = "https://github.com/leigedi1/airhandup";
 
 function AboutPage() {
   const t = useT();

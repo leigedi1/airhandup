@@ -79,14 +79,14 @@ fun QuickRelayDialog(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     when {
-                                        builtin -> "内置默认服务器"
+                                        builtin -> "内置服务器"
                                         relay.server == settings.server && relay.name.isBlank() -> "主服务器"
                                         else -> relay.label
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    if (builtin) "地址与证书已隐藏" else relay.server,
+                                    if (builtin) "地址和证书不可编辑" else relay.server,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

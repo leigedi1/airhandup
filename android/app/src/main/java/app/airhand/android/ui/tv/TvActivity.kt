@@ -319,7 +319,7 @@ private fun TvHome(onSettings: () -> Unit) {
                 Text(stringResource(R.string.tv_recent), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 // 找到了新版本：设置按钮上写着（在设置里更新）
                 val update by app.updater.state.collectAsState()
-                val settingsLabel = (update as? UpdateState.Available)?.let { stringResource(R.string.update_found, it.release.version) }
+                val settingsLabel = (update as? UpdateState.Available)?.let { stringResource(R.string.update_found, it.release.displayVersion) }
                     ?: stringResource(R.string.tab_settings)
                 TvKey(settingsLabel, icon = Icons.Outlined.Settings, accent = update is UpdateState.Available, wide = true) { onSettings() }
             }
@@ -677,8 +677,8 @@ private fun TvUpdate(actionModifier: Modifier) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val action = when {
             state is UpdateState.Installing -> stringResource(R.string.update_continue)
-            release != null && updater.canInstall -> stringResource(R.string.update_install, release.version)
-            release != null -> stringResource(R.string.update_download, release.version)
+            release != null && updater.canInstall -> stringResource(R.string.update_install, release.displayVersion)
+            release != null -> stringResource(R.string.update_download, release.displayVersion)
             else -> stringResource(R.string.update_check)
         }
         TvKey(action, actionModifier, accent = release != null, enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading, wide = true) {

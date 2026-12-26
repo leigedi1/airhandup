@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -81,6 +84,7 @@ import app.airhand.android.AirhandApp
 import app.airhand.android.R
 import app.airhand.android.core.Code
 import app.airhand.android.core.ServerState
+import app.airhand.android.data.isBuiltinServer
 import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
 import app.airhand.android.host.InputService
@@ -145,10 +149,16 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
         if (needed.isNotEmpty()) startPermissions.launch(needed.toTypedArray()) else askProjection()
     }
 
-    SharePage(modifier, running = st.running, onStop = {
+    val permissions = buildList {
+        if (!settings.hostViewOnly) add(perms.accessibility)
+        if (Build.VERSION.SDK_INT >= 29) add(perms.audio)
+        if (Build.VERSION.SDK_INT >= 33) add(perms.notifications)
+        add(perms.battery)
+    }
+    SharePage(modifier, running = st.running, deviceName = app.settings.deviceName(), onStop = {
         if (st.viewers.isEmpty()) HostService.stop(ctx) else confirmStop = true
     }) {
-        if (settings.relays.isNotEmpty()) {
+        if (settings.relays.isNotEmpty() && !isBuiltinServer(settings.server)) {
             Text("${stringResource(R.string.server_primary)} · ${settings.server}", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -158,7 +168,7 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             ) {
                 Column(Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -168,7 +178,18 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.ScreenShare, null, tint = androidx.compose.ui.graphics.Color.White)
                         }
-                        Text(stringResource(R.string.share_intro_title), style = MaterialTheme.typography.titleMedium)
+                        Column {
+                            Text(stringResource(R.string.share_intro_title), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(when {
+                                    settings.hostViewOnly -> R.string.share_access_hint
+                                    perms.accessibility -> R.string.share_control_active
+                                    else -> R.string.share_no_access
+                                }),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -176,10 +197,6 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (perms.accessibility && !settings.hostViewOnly) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.share_control_active), style = MaterialTheme.typography.labelLarge)
-                    }
                     st.stoppedReason?.let {
                         Spacer(Modifier.height(12.dp))
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -227,7 +244,7 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 onForget = { confirmForget = true },
             )
 
-            SectionTitle(stringResource(R.string.share_viewers))
+            SectionTitle(stringResource(R.string.share_viewers) + " · " + st.viewers.size)
             Card(
                 Modifier
                     .fillMaxWidth()
@@ -270,25 +287,36 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
 
         }
 
+        SectionTitle(stringResource(R.string.share_access))
         Card(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (settings.hostViewOnly) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
-            ),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
-            Toggle(Icons.Outlined.Visibility, stringResource(R.string.share_view_only),
-                stringResource(R.string.share_view_only_hint), settings.hostViewOnly) { on ->
-                app.updateSettings { it.copy(hostViewOnly = on) }
+            AccessMode(settings.hostViewOnly) { viewOnly ->
+                app.updateSettings { it.copy(hostViewOnly = viewOnly) }
             }
-            Toggle(Icons.Outlined.Lock, "单设备独占控制",
-                "开启后同时仅允许一台设备控制本机（无论电脑或手机）；关闭后允许多个设备同时控制", settings.singleController) { on ->
+            if (settings.hostViewOnly) Text(
+                stringResource(R.string.share_view_only_hint),
+                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Toggle(Icons.Outlined.Lock, stringResource(R.string.share_exclusive),
+                "", settings.singleController) { on ->
                 app.updateSettings { it.copy(singleController = on) }
                 HostService.setSingleController(on)
             }
         }
-        SectionTitle(stringResource(R.string.permissions))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.permissions), Modifier.weight(1f))
+            Text(
+                stringResource(R.string.share_ready_count, permissions.count { it }, permissions.size),
+                Modifier.padding(end = 20.dp, top = 12.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Card(
             Modifier
                 .fillMaxWidth()
@@ -398,15 +426,50 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     }
 }
 
+@Composable
+private fun AccessMode(viewOnly: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(16.dp))
+            .background(colors.surfaceContainerHigh).padding(4.dp).selectableGroup(),
+    ) {
+        for (watch in listOf(true, false)) {
+            val selected = viewOnly == watch
+            val tint = if (selected) colors.onPrimary else colors.onSurfaceVariant
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) colors.primary else colors.surfaceContainerHigh)
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { if (!selected) onChange(watch) })
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(if (watch) Icons.Outlined.Visibility else Icons.Outlined.TouchApp, null, Modifier.size(18.dp), tint)
+                Text(stringResource(if (watch) R.string.view_only else R.string.control),
+                    color = tint, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
 /** 停止共享始终可见，不必滚过控制码、配对码和连接列表。 */
 @Composable
-private fun SharePage(modifier: Modifier, running: Boolean, onStop: () -> Unit, content: @Composable () -> Unit) {
+private fun SharePage(modifier: Modifier, running: Boolean, deviceName: String, onStop: () -> Unit, content: @Composable () -> Unit) {
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.share_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.share_title), style = MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val color = if (running) Brand.good else MaterialTheme.colorScheme.outline
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                    val status = stringResource(if (running) R.string.share_active else R.string.share_idle)
+                    Text("$status · $deviceName", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+            }
             if (running) {
                 Button(onClick = onStop, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
                     Text(stringResource(R.string.share_stop))
@@ -543,7 +606,10 @@ private fun PermissionRow(
 ) {
     SettingRow(icon, title, desc, problem = problem) {
         if (granted) {
-            Icon(Icons.Outlined.CheckCircle, stringResource(R.string.granted), tint = Brand.good, modifier = Modifier.padding(vertical = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Outlined.CheckCircle, null, Modifier.size(18.dp), tint = Brand.good)
+                Text(stringResource(R.string.granted), style = MaterialTheme.typography.labelMedium)
+            }
         } else {
             FilledTonalButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(action)
