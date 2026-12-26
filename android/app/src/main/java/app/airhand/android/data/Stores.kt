@@ -416,7 +416,7 @@ data class SavedDevice(
     val autoHostMute: Boolean = false,
     val server: String = "",
 ) {
-    val id get() = deviceKey(server, code)
+    val id = deviceKey(server, code)
 
     fun title(): String = alias?.takeIf { it.isNotBlank() } ?: hostName.takeIf { it.isNotBlank() } ?: ""
 
@@ -481,8 +481,42 @@ class DeviceStore internal constructor(primary: String, text: String?, private v
             counts[server] = count
             count <= MAX
         }
+        if (sorted == _flow.value) return
         _flow.value = sorted
         write(JSONArray(sorted.map { it.toJson() }).toString())
+    }
+
+    /** 一次合并整批设备。同一台设备保留本地凭证和偏好，换码时不转移凭证。 */
+    @Synchronized
+    fun mergeCloud(incoming: List<SavedDevice>) {
+        if (incoming.isEmpty()) return
+        val local = _flow.value
+        val byId = LinkedHashMap<String, SavedDevice>()
+        val byName = HashMap<Pair<String, String>, MutableSet<String>>()
+        fun index(device: SavedDevice) {
+            if (byId.putIfAbsent(device.id, device) != null || device.hostName.isEmpty()) return
+            val key = device.server.lowercase() to device.hostName.lowercase()
+            byName.getOrPut(key) { mutableSetOf() }.add(device.id)
+        }
+        local.forEach(::index)
+        var changed = false
+        for (device in incoming) {
+            if (device.hostName.isNotEmpty()) {
+                val key = device.server.lowercase() to device.hostName.lowercase()
+                byName[key]?.removeAll { id ->
+                    if (id == device.id) false else {
+                        byId.remove(id)
+                        changed = true
+                        true
+                    }
+                }
+            }
+            if (device.id !in byId) {
+                index(device)
+                changed = true
+            }
+        }
+        if (changed) set(byId.values.toList())
     }
 
     fun get(id: String): SavedDevice? = _flow.value.firstOrNull { it.id == id }
@@ -542,6 +576,15 @@ data class HostCode(val code: Int, val secret: String)
 class HostCodeStore(context: Context) {
     private val file = File(context.filesDir, "host.json")
 
+    // 界面仅缓存控制码，取回密钥仍由被控服务按需读取。
+    private var cachedCode: String? = null
+
+    @Synchronized
+    fun displayCode(): String? {
+        if (cachedCode == null) cachedCode = load()?.code?.toString().orEmpty()
+        return cachedCode?.ifEmpty { null }
+    }
+
     @Synchronized
     fun load(): HostCode? = JsonFile.read(file)?.let {
         runCatching {
@@ -552,6 +595,7 @@ class HostCodeStore(context: Context) {
 
     @Synchronized
     fun save(c: HostCode?) {
+        cachedCode = null
         if (c == null) {
             AtomicFile(file).delete()
         } else {

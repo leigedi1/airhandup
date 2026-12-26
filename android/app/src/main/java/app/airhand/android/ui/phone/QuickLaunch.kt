@@ -1,8 +1,6 @@
 package app.airhand.android.ui.phone
 
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,22 +26,14 @@ import app.airhand.android.controller.QuickProblem
 import app.airhand.android.controller.quickRequest
 import app.airhand.android.data.SavedDevice
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 @Composable
 private fun AppIcon(entry: QuickApp?, large: Boolean) {
-    val image = remember(entry?.icon) {
-        entry?.icon?.takeIf { it.isNotEmpty() }?.let { icon ->
-            runCatching {
-                val bytes = Base64.decode(icon, Base64.DEFAULT)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                if (bounds.outWidth in 1..64 && bounds.outHeight in 1..64)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() else null
-            }.getOrNull()
-        }
-    }
+    val image = rememberAppIcon(entry?.icon)
     Surface(
         shape = RoundedCornerShape(if (large) 16.dp else 12.dp),
         color = if (entry == null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -66,9 +55,13 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
     val app = AirhandApp.instance
     val prefs = remember { app.getSharedPreferences("quick-apps", Context.MODE_PRIVATE) }
     val key = device.id + "/" + device.hostKey
-    var saved by remember {
-        mutableStateOf(runCatching { QuickApp.parse(JSONArray(prefs.getString(key, "[]"))) }.getOrDefault(emptyList()))
+    var entries by remember(key) { mutableStateOf<List<QuickApp>?>(null) }
+    LaunchedEffect(key) {
+        entries = withContext(Dispatchers.IO) {
+            runCatching { QuickApp.parse(JSONArray(prefs.getString(key, "[]"))) }.getOrDefault(emptyList())
+        }
     }
+    val saved = entries.orEmpty()
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<QuickApp?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -103,7 +96,7 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
                     Row(Modifier.fillMaxWidth()) {
                         row.forEach { entry ->
                             Column(
-                                Modifier.weight(1f).clickable(enabled = pending == null && !busy) {
+                                Modifier.weight(1f).clickable(enabled = entries != null && pending == null && !busy) {
                                     if (entry == null) editing = true else launchApp(entry)
                                 }.padding(horizontal = 3.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -127,7 +120,7 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
     if (editing) {
         ModalBottomSheet(onDismissRequest = { editing = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             AppPicker(device, saved, close = { editing = false }) { chosen ->
-                saved = chosen
+                entries = chosen
                 prefs.edit().putString(key, JSONArray().apply { chosen.forEach { put(it.json()) } }.toString()).apply()
                 status = null
                 editing = false
@@ -139,7 +132,7 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
 @Composable
 private fun AppPicker(device: SavedDevice, saved: List<QuickApp>, close: () -> Unit, save: (List<QuickApp>) -> Unit) {
     var loaded by remember { mutableStateOf(emptyList<QuickApp>()) }
-    var selected by remember { mutableStateOf(saved.map { it.id }) }
+    var selected by remember { mutableStateOf(saved.map { it.id }.toSet()) }
     var query by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -157,8 +150,11 @@ private fun AppPicker(device: SavedDevice, saved: List<QuickApp>, close: () -> U
             loading = false
         }
     }
-    val all = remember(loaded) { (saved + loaded).associateBy { it.id } }
-    val shown = remember(all, query) { all.values.filter { it.name.contains(query.trim(), ignoreCase = true) } }
+    val all = remember(saved, loaded) { (saved + loaded).associateBy { it.id } }
+    val search = query.trim()
+    val shown = remember(all, search) {
+        if (search.isEmpty()) all.values.toList() else all.values.filter { it.name.contains(search, ignoreCase = true) }
+    }
     Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).padding(horizontal = 20.dp).imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("管理应用", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)

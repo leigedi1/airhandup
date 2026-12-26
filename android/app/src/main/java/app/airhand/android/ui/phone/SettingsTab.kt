@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -168,12 +173,9 @@ private class SettingsGroup(
     val content: @Composable () -> Unit,
 )
 
-private fun SettingsGroup.matches(ctx: android.content.Context, query: String): Boolean {
-    val text = buildString {
-        append(ctx.getString(page.label)).append(' ').append(ctx.getString(title)).append(' ').append(keywords)
-        labels.forEach { append(' ').append(ctx.getString(it)) }
-    }
-    return query.split(' ').all { text.contains(it, ignoreCase = true) }
+private fun SettingsGroup.searchText(ctx: android.content.Context) = buildString {
+    append(ctx.getString(page.label)).append(' ').append(ctx.getString(title)).append(' ').append(keywords)
+    labels.forEach { append(' ').append(ctx.getString(it)) }
 }
 
 @Composable
@@ -455,7 +457,7 @@ internal fun SettingsTab(
             keywords = "配对码 控制码 改名",
         ) {
             Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), app.settings.deviceName()) { dialog = "name" }
-            val saved = host.code ?: app.hostCodes.load()?.code?.toString()
+            val saved = host.code ?: app.hostCodes.displayCode()
             Item(
                 Icons.Outlined.Refresh,
                 stringResource(R.string.share_new_code),
@@ -560,13 +562,17 @@ internal fun SettingsTab(
             ),
         )
         if (query.isNotBlank()) {
-            key(query) { SettingsList(groups.filter { it.matches(ctx, query) }, searching = true) }
+            // 只缓存检索文本，开关和对话框仍使用当前状态。
+            val index = remember(LocalConfiguration.current, app.updater.enabled) { groups.map { it.searchText(ctx) } }
+            val terms = query.split(' ')
+            val matches = groups.filterIndexed { i, _ -> terms.all { index[i].contains(it, ignoreCase = true) } }
+            SettingsList(matches, query)
         } else {
             HorizontalPager(
                 state = pager, modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
             ) { index ->
-                SettingsList(groups.filter { it.page == pages[index] }, searching = false)
+                SettingsList(groups.filter { it.page == pages[index] })
             }
             SettingsTabs(pages[pager.currentPage]) { target ->
                 focus.clearFocus()
@@ -766,13 +772,22 @@ internal fun SettingsTab(
 }
 
 @Composable
-private fun SettingsList(groups: List<SettingsGroup>, searching: Boolean) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        if (groups.isEmpty()) Text(
-            stringResource(R.string.settings_no_results), Modifier.padding(24.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        for (group in groups) {
+private fun SettingsList(groups: List<SettingsGroup>, query: String = "") {
+    val searching = query.isNotEmpty()
+    val scroll = rememberLazyListState()
+    if (searching) LaunchedEffect(query) { scroll.scrollToItem(0) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = scroll,
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        if (groups.isEmpty()) item {
+            Text(
+                stringResource(R.string.settings_no_results), Modifier.padding(24.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(groups, key = { it.title }) { group ->
             val title = stringResource(group.title)
             val page = stringResource(group.page.label)
             if ((title != page && group.title != R.string.account_title) || searching) {

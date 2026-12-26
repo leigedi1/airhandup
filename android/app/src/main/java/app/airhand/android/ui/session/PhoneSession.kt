@@ -190,7 +190,6 @@ fun PhoneSession(
     val ctx = LocalContext.current
     val settings by app.settings.flow.collectAsState()
     val video by session.videoSize.collectAsState()
-    val cursor by session.cursor.collectAsState()
     val hello by session.hello.collectAsState()
     val hostOs by session.hostOs.collectAsState()
     val name by session.hostName.collectAsState()
@@ -263,16 +262,17 @@ fun PhoneSession(
 
     val displays by session.displays.collectAsState()
     val currentDisplay by session.currentDisplay.collectAsState()
-    val mouseLock by session.mouseLock.collectAsState()
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(settings.hideSystemPointer) { view.hideSystemPointer = settings.hideSystemPointer }
-    LaunchedEffect(cursor, extension, settings.localCursor) {
+    LaunchedEffect(session, view, extension, settings.localCursor) {
         // 扩展屏里始终带着电脑的真实指针。手机不再叠加上次触摸位置的指针。
         val extended = extension == ExtensionState.ON
         view.localCursor = !extended && settings.localCursor
-        view.setCursor(if (extended) cursor.copy(inFrame = true) else cursor)
+        session.cursor.collect { cursor ->
+            view.setCursor(if (extended && !cursor.inFrame) cursor.copy(inFrame = true) else cursor)
+        }
     }
-    LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
+    LaunchedEffect(session, view) { session.mouseLock.collect { view.mouseLock = it } }
     LaunchedEffect(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel) {
         view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
     }

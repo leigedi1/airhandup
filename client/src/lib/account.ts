@@ -118,6 +118,15 @@ async function proofHeaders(method: string, path: string, token: string, body: s
   };
 }
 
+function updateHostAccount(user: AccountUser | null) {
+  void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
+}
+
+function clearLegacyAccount() {
+  for (const key of [TOKEN_KEY, USER_KEY, CLOUD_CODES_KEY]) globalThis.localStorage?.removeItem(key);
+}
+
+let saveFailed = false;
 function persistAuth() {
   if (!isTauri()) return;
   const { user, token, cloudCodes, wallpapers } = state;
@@ -127,9 +136,13 @@ function persistAuth() {
   // Serialize writes so a slow device sync cannot overwrite a later logout.
   writes = writes.then(async () => {
     await invoke("account_save", { data });
-    for (const key of [TOKEN_KEY, USER_KEY, CLOUD_CODES_KEY]) globalThis.localStorage?.removeItem(key);
-  }).catch(() => { console.warn("Could not save account state"); });
-  void invoke("app_action", { action: { cmd: "setAccountId", id: user ? String(user.id) : null } }).catch(() => {});
+    clearLegacyAccount();
+    saveFailed = false;
+  }).catch(() => {
+    saveFailed = true;
+    console.warn("Could not save account state");
+  });
+  updateHostAccount(user);
 }
 
 function clearSession() {
@@ -227,8 +240,13 @@ async function restoreAccount() {
   });
   // Save the upgrade key before the first authenticated request binds this session.
   await keyPair();
-  persistAuth();
-  await writes;
+  if (stored.proof && stored.service === ACCOUNT_URL) {
+    updateHostAccount(stored.user);
+    clearLegacyAccount();
+  } else {
+    persistAuth();
+    await writes;
+  }
 }
 
 let restoring: Promise<void> | undefined;
@@ -248,8 +266,9 @@ export async function initAccount(): Promise<AccountUser | null> {
   emit({ loading: true });
   try {
     const data = await request<{ user: AccountUser; smtp: boolean }>("/api/auth/me");
-    emit({ user: data.user, smtpConfigured: !!data.smtp });
-    persistAuth();
+    const changed = JSON.stringify(data.user) !== JSON.stringify(state.user);
+    emit({ user: changed ? data.user : state.user, smtpConfigured: !!data.smtp });
+    if (changed || saveFailed) persistAuth();
   } catch {
     // A transient failure keeps the cached profile and covers.
   } finally {
@@ -258,44 +277,32 @@ export async function initAccount(): Promise<AccountUser | null> {
   return state.user;
 }
 
-let cachedOsWallpaper: string | null = null;
-export async function getLocalOsWallpaperDataUrl(): Promise<string> {
-  if (cachedOsWallpaper !== null) return cachedOsWallpaper;
-  if (!isTauri()) {
-    cachedOsWallpaper = "";
-    return "";
-  }
+let cachedOsWallpaper: Promise<string> | undefined;
+export function getLocalOsWallpaperDataUrl(): Promise<string> {
+  return cachedOsWallpaper ??= loadOsWallpaper();
+}
+
+async function loadOsWallpaper(): Promise<string> {
+  if (!isTauri()) return "";
+  let bmp: ImageBitmap | undefined;
   try {
     const buf = await invoke<ArrayBuffer>("os_wallpaper");
-    if (!buf || buf.byteLength === 0) {
-      cachedOsWallpaper = "";
-      return "";
-    }
-    const blob = new Blob([buf]);
-    const bmp = await createImageBitmap(blob);
-    const W = 640;
-    const H = 360;
+    if (!buf?.byteLength) return "";
+    bmp = await createImageBitmap(new Blob([buf]));
     const canvas = document.createElement("canvas");
-    canvas.width = W;
-    canvas.height = H;
+    const w = canvas.width = 640;
+    const h = canvas.height = 360;
     const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      bmp.close();
-      cachedOsWallpaper = "";
-      return "";
-    }
-    const scale = Math.max(W / bmp.width, H / bmp.height);
-    const sw = W / scale;
-    const sh = H / scale;
-    const sx = (bmp.width - sw) / 2;
-    const sy = (bmp.height - sh) / 2;
-    ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, W, H);
-    bmp.close();
-    cachedOsWallpaper = canvas.toDataURL("image/jpeg", 0.75);
-    return cachedOsWallpaper;
+    if (!ctx) return "";
+    const scale = Math.max(w / bmp.width, h / bmp.height);
+    const sw = w / scale;
+    const sh = h / scale;
+    ctx.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", 0.75);
   } catch {
-    cachedOsWallpaper = "";
     return "";
+  } finally {
+    bmp?.close();
   }
 }
 
@@ -407,8 +414,18 @@ export async function syncWithAccount(
       if (d.code) cloudCodes.push(d.code.replace(/\D/g, ""));
       if (d.wallpaper && /^data:image\/(jpeg|png|webp);base64,/.test(d.wallpaper)) wallpapers[`${d.server}/${d.code}`] = d.wallpaper;
     }
-    emit({ lastSyncedAt: Date.now(), syncing: false, wallpapers, cloudCodes });
-    persistAuth();
+    // 封面可能有数 MB。内容不变时不再序列化、跨进程发送和加密写入。
+    const keys = Object.keys(wallpapers);
+    const sameCovers = keys.length === Object.keys(state.wallpapers).length &&
+      keys.every((key) => wallpapers[key] === state.wallpapers[key]);
+    const sameCodes = cloudCodes.length === state.cloudCodes.length &&
+      cloudCodes.every((code, index) => code === state.cloudCodes[index]);
+    emit({
+      lastSyncedAt: Date.now(), syncing: false,
+      wallpapers: sameCovers ? state.wallpapers : wallpapers,
+      cloudCodes: sameCodes ? state.cloudCodes : cloudCodes,
+    });
+    if (!sameCovers || !sameCodes || saveFailed) persistAuth();
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

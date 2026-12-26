@@ -12,7 +12,6 @@ import {
   validEmail,
   validUsername,
 } from "../lib/account";
-import { syncAccountDevices } from "../lib/actions";
 import { IconAccount, IconArrowRight, IconCheck, IconClose, IconEye, IconLock, IconWarn } from "./Icons";
 import { Logo } from "./Logo";
 
@@ -29,7 +28,7 @@ function PasswordHints({ value }: { value: string }) {
   );
 }
 
-export function AccountModal({ onSync }: { onSync?: () => void }) {
+export function AccountModal() {
   const open = useAccount((s) => s.modalOpen);
   const user = useAccount((s) => s.user);
   const smtp = useAccount((s) => s.smtpConfigured);
@@ -80,10 +79,6 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
     setMsg(null);
     setTab(next);
   }
-  const triggerSync = () => {
-    if (onSync) onSync();
-    else void syncAccountDevices().catch(() => {});
-  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,7 +91,6 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
     try {
       await login(account, password);
       setPassword("");
-      triggerSync();
       close();
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });
@@ -124,7 +118,6 @@ export function AccountModal({ onSync }: { onSync?: () => void }) {
     try {
       await register(username, password, email || undefined);
       setPassword("");
-      triggerSync();
       close();
     } catch (err) {
       setMsg({ kind: "error", text: err instanceof Error ? err.message : String(err) });

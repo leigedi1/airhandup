@@ -443,6 +443,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     /** 本机画不画远端指针：触控板 / 触屏模式画，直通（控制手机）和电视不画 */
     var showCursor = true
         set(v) {
+            if (field == v) return
             field = v
             overlay.invalidate()
         }
@@ -450,6 +451,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     /** 对方把光标画进了画面里时（[CursorState.inFrame]）也画本机的：跟手，只是有两个（设置里的 localCursor） */
     var localCursor = true
         set(v) {
+            if (field == v) return
             field = v
             overlay.invalidate()
         }
@@ -457,6 +459,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     private var cursor = CursorState()
 
     fun setCursor(c: CursorState) {
+        if (cursor == c) return
         cursor = c
         updateRelative()
         overlay.invalidate()

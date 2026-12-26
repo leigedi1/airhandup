@@ -558,12 +558,14 @@ class RemoteSession(
                 // 新的形状存进槽位；只带槽位的（例如动画光标的下一帧）用槽位里已有的，万一没有就保持原样
                 val shape = when {
                     s != null -> cursorBitmap(b, s.width, s.height)
-                        ?.let { CursorState(c.visible, it, s.hotX, s.hotY) }
+                        ?.let { CursorState(c.visible, it, s.hotX, s.hotY, c.inFrame) }
                         ?.also { cursorSlots[c.slot] = it }
                     c.cached -> cursorSlots[c.slot]
                     else -> null
                 }
-                cursor.value = (shape ?: cursor.value).copy(visible = c.visible, inFrame = c.inFrame)
+                val next = shape ?: cursor.value
+                cursor.value = if (next.visible == c.visible && next.inFrame == c.inFrame) next
+                    else next.copy(visible = c.visible, inFrame = c.inFrame)
             }
             Media.AUDIO -> {
                 val a = Media.audio(b)

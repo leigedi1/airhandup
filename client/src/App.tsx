@@ -9,7 +9,7 @@ import { SettingsView } from "./components/SettingsView";
 import { TitleBar } from "./components/TitleBar";
 import { WallpaperProvider } from "./components/Wallpaper";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
-import { initAccount } from "./lib/account";
+import { initAccount, useAccount } from "./lib/account";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast, syncAccountDevices } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
@@ -58,7 +58,25 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
+// 在账户和本地设备都就绪后同步。切换账号或服务器时，跳过队列里过期的请求。
+function useDeviceSync() {
+  const token = useAccount((s) => s.token);
+  const server = useStore((s) => s.app ? s.selectedServer : null);
+  const hostCode = useStore((s) => s.host?.runtime === "running" ? s.host.code : null);
+  const queue = useRef<Promise<unknown> | null>(null);
+  useEffect(() => {
+    queue.current ??= initAccount();
+    if (!token || server === null) return;
+    let live = true;
+    queue.current = queue.current.then(async () => {
+      if (live) await syncAccountDevices();
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [token, server, hostCode]);
+}
+
 function Main() {
+  useDeviceSync();
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
@@ -84,9 +102,6 @@ function Main() {
     const unUpdate = api.updates?.onChanged(store.setUpdate);
     void api.updates?.status().then(store.setUpdate);
     void supportedWebDecoders().then(store.setWebDecoders);
-    void initAccount().then((u) => {
-      if (u && live) void syncAccountDevices().catch(() => {});
-    });
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
     const unClose = api.frame?.onCloseRequested(allowClose);
     const onKey = (e: KeyboardEvent) => {
@@ -94,7 +109,7 @@ function Main() {
       const { view, confirm } = store.get();
       if (api.kind === "web" && (view === "home" || view === "settings" || view === "grid")) return;
       if (view === "home" && !confirm && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
-        const search = document.querySelector<HTMLInputElement>(".device-search input");
+        const search = document.querySelector<HTMLInputElement>(".uu-sidebar-search input");
         search?.focus();
         search?.select();
       }

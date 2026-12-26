@@ -28,7 +28,6 @@ export const IconImage = (p: P) => base(p, <>
   <rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8" cy="9" r="1.5" />
   <path d="m4 17 5-4 2.5 2 4.5-5 5 5" />
 </>);
-export const IconLayers = (p: P) => base(p, <path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5" />);
 export const IconAccount = (p: P) => base(p, <>
   <circle cx="12" cy="7.5" r="3.75" /><path d="M4.5 20a7.5 6 0 0 1 15 0" />
 </>);
@@ -70,17 +69,6 @@ export const IconGamepad = (p: P) =>
       <path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 5.4l-.9 4.3a2.3 2.3 0 0 1-4 1L14.3 16H9.7L8 17.7a2.3 2.3 0 0 1-4-1l-.9-4.3A4.5 4.5 0 0 1 7.5 7z" />
       <path d="M8 10v3M6.5 11.5h3" />
       <path d="M15.5 10.5h.01M17 12.5h.01" />
-    </>,
-  );
-/** 本机的手柄插到对方电脑上（工具栏的手柄按钮）：两个摇杆，和鼠标的游戏模式分开 */
-export const IconController = (p: P) =>
-  base(
-    p,
-    <>
-      <path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 5.4l-.9 4.3a2.3 2.3 0 0 1-4 1L14.3 16H9.7L8 17.7a2.3 2.3 0 0 1-4-1l-.9-4.3A4.5 4.5 0 0 1 7.5 7z" />
-      <circle cx="8.5" cy="11.2" r="1.6" />
-      <circle cx="15.5" cy="13" r="1.6" />
-      <path d="M12 4v3" />
     </>,
   );
 export const IconGrid = (p: P) =>
@@ -177,11 +165,6 @@ export const IconVolumeOff = (p: P) =>
     </>,
   );
 /** 麦克风（把本机的麦克风发给对方） */
-export const IconCamera = (p: P) => base(p, <>
-  <rect x="2.5" y="5.5" width="13" height="13" rx="3" />
-  <path d="M15.5 10 21.5 6.5v11L15.5 14" />
-</>);
-
 export const IconMic = (p: P) =>
   base(
     p,
@@ -227,14 +210,6 @@ export const IconPower = (p: P) => base(p, <path d="M12 3v8M6.4 6.6a8 8 0 1 0 11
 export const IconRefresh = (p: P) =>
   base(p, <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />);
 export const IconChevron = (p: P) => base(p, <path d="M6 9l6 6 6-6" />);
-export const IconFit = (p: P) =>
-  base(
-    p,
-    <>
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M8 12h8M8 12l2-2M8 12l2 2M16 12l-2-2M16 12l-2 2" />
-    </>,
-  );
 export const IconBolt = (p: P) => base(p, <path d="M13 2.5L4.5 13.5H12l-1 8 8.5-11H12l1-8z" />);
 export const IconCpu = (p: P) =>
   base(
@@ -255,8 +230,6 @@ export const IconInfo = (p: P) =>
   );
 export const IconWarn = (p: P) =>
   base(p, <path d="M12 3.5l9.5 16.5h-19L12 3.5zM12 10v4.5M12 17.5h.01" />);
-export const IconHistory = (p: P) =>
-  base(p, <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4h4M12 7.5V12l3 2" />);
 export const IconArrowRight = (p: P) => base(p, <path d="M5 12h14M13 6l6 6-6 6" />);
 export const IconPencil = (p: P) => base(p, <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />);
 export const IconLine = (p: P) => base(p, <path d="M4 20 20 4" />);
@@ -300,15 +273,6 @@ export const IconSearch = (p: P) =>
       <path d="M16 16l4.5 4.5" />
     </>,
   );
-/** 主页 */
-export const IconHome = (p: P) =>
-  base(
-    p,
-    <>
-      <path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z" />
-      <path d="M9.5 20.5v-6h5v6" />
-    </>,
-  );
 /** 浅色 */
 export const IconSun = (p: P) =>
   base(
@@ -327,15 +291,6 @@ export const IconContrast = (p: P) =>
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
-    </>,
-  );
-/** 语言 */
-export const IconGlobe = (p: P) =>
-  base(
-    p,
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z" />
     </>,
   );
 /** 安全（配对、安全码） */

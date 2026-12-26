@@ -1,5 +1,6 @@
 // "我的设备"的列表操作（纯函数）。保存在 config.toml 的 [[device]] 里（见 Rust 端 devices.rs），
 // 每次变化都把整个列表交给 api.saveDevices（见 actions.ts）。
+import type { CloudDevice } from "./account";
 import type { MouseMode, Platform, QualitySettings, ResumeToken, SavedDevice } from "./api";
 
 /** 最多保存多少台（与 Rust 端 devices::MAX 相同） */
@@ -7,6 +8,58 @@ export const MAX_DEVICES = 50;
 
 export type DeviceId = Pick<SavedDevice, "server" | "code">;
 export const sameDevice = (a: DeviceId, b: DeviceId) => a.server === b.server && a.code === b.code;
+
+/** 保持本地顺序和连接凭证。重装换码时只清理同服务器、同名的旧设备。 */
+export function mergeCloudDevices(local: SavedDevice[], cloud: CloudDevice[]): SavedDevice[] {
+  if (!cloud.length) return local;
+  const byId = new Map<string, SavedDevice>();
+  const byName = new Map<string, Set<string>>();
+  const idOf = (d: DeviceId) => `${d.server}/${d.code}`;
+  const nameOf = (d: DeviceId & { name: string }) => {
+    const name = d.name?.trim().toLowerCase();
+    return name ? `${d.server}\0${name}` : "";
+  };
+  function index(id: string, device: SavedDevice) {
+    byId.set(id, device);
+    const name = nameOf(device);
+    if (!name) return;
+    const ids = byName.get(name);
+    if (ids) ids.add(id);
+    else byName.set(name, new Set([id]));
+  }
+  for (const d of local) index(idOf(d), d);
+  let changed = false;
+  for (const d of cloud) {
+    const id = idOf(d);
+    const matches = byName.get(nameOf(d));
+    if (matches) {
+      for (const other of matches) {
+        if (other === id) continue;
+        matches.delete(other);
+        byId.delete(other);
+        changed = true;
+      }
+    }
+    const old = byId.get(id);
+    if (old) {
+      const name = d.name || old.name;
+      const alias = d.alias ?? old.alias;
+      const os = d.os || old.os;
+      if (name === old.name && alias === old.alias && os === old.os) continue;
+      byName.get(nameOf(old))?.delete(id);
+      index(id, { ...old, name, alias, os });
+    } else {
+      index(id, {
+        server: d.server, code: d.code, name: d.name, alias: d.alias, os: d.os,
+        lastUsed: d.updatedAt * 1000, resume: null, quality: null, mouse: null,
+        swapCtrlCommand: false, autoPrivacy: false, autoHostMute: false,
+        viewStyle: null, virtualDisplay: null, hostKey: null,
+      });
+    }
+    changed = true;
+  }
+  return changed ? [...byId.values()] : local;
+}
 
 /** 控制码显示成 "123 456" */
 export const fmtCode = (code: string) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);

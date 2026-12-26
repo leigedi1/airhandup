@@ -3303,7 +3303,7 @@ body > .software-cursor {
 }
 
 @media (forced-colors: active) {
-  input:focus-visible, textarea:focus-visible, .code-entry:focus-within, .device-search:focus-within {
+  input:focus-visible, textarea:focus-visible, .code-entry:focus-within {
     outline: 2px solid Highlight;
   }
   .choices input:checked + span { border: 2px solid Highlight; }

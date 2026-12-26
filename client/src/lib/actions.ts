@@ -286,56 +286,7 @@ export async function syncAccountDevices(): Promise<void> {
         }
       : null;
   const cloud = await syncWithAccount(st.devices, localHost);
-  if (!cloud.length) return;
-  let merged = [...store.get().devices];
-  let changed = false;
-  for (const cd of cloud) {
-    const cdName = (cd.name || "").trim().toLowerCase();
-    // 删除同服务器上重名但控制码不同的旧记录
-    if (cdName) {
-      const before = merged.length;
-      merged = merged.filter(
-        (d) =>
-          !(
-            d.server === cd.server &&
-            d.code !== cd.code &&
-            (d.name || "").trim().toLowerCase() === cdName
-          ),
-      );
-      if (merged.length !== before) changed = true;
-    }
-    const idx = merged.findIndex((d) => d.server === cd.server && d.code === cd.code);
-    if (idx >= 0) {
-      const cur = merged[idx];
-      const nextName = cd.name || cur.name;
-      const nextAlias = cd.alias ?? cur.alias;
-      const nextOs = cd.os || cur.os;
-      if (nextName !== cur.name || nextAlias !== cur.alias || nextOs !== cur.os) {
-        merged[idx] = { ...cur, name: nextName, alias: nextAlias, os: nextOs };
-        changed = true;
-      }
-    } else {
-      merged.push({
-        server: cd.server,
-        code: cd.code,
-        alias: cd.alias,
-        name: cd.name,
-        os: cd.os,
-        resume: null,
-        lastUsed: cd.updatedAt * 1000,
-        quality: null,
-        mouse: null,
-        swapCtrlCommand: false,
-        autoPrivacy: false,
-        autoHostMute: false,
-        viewStyle: null,
-        virtualDisplay: null,
-        hostKey: null,
-      });
-      changed = true;
-    }
-  }
-  if (changed) setDevices(merged);
+  if (session === accountStore.get().token) setDevices(devices.mergeCloudDevices(store.get().devices, cloud));
 }
 
 /** 临时 WebView 关闭后，尚未发给托盘的选择和正在转换的图片都会丢失。 */
@@ -351,12 +302,6 @@ const preferencesSaved = () => Promise.race([
   Promise.allSettled([saving, ...appearanceSaves]),
   new Promise((r) => setTimeout(r, appearanceSaves.size ? 5000 : 1500)),
 ]);
-
-/** 键盘回到当前会话的远程画面（关掉主菜单之后等） */
-export function focusActive() {
-  const st = store.get();
-  st.sessions.find((s) => s.id === st.view)?.focus();
-}
 
 /** 清空输入，保留连接方式和画质。 */
 export function resetDraft() {

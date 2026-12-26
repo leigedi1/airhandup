@@ -8,6 +8,7 @@ import {
   deviceTitle,
   forgetDevice,
   matchDevice,
+  mergeCloudDevices,
   patchDevice,
   relativeTime,
   remember,
@@ -201,4 +202,39 @@ test("多久以前", () => {
   assert.equal(relativeTime(now - 26 * 3600_000, now, "en"), "yesterday");
   assert.equal(relativeTime(now - 3 * 86400_000, now, "zh-CN"), "3天前");
   assert.equal(relativeTime(0, now, "en"), "");
+});
+
+const cloudDevice = (code: string, name = `PC-${code}`) => ({
+  server: "a:4433", code, name, os: "Windows 11", alias: null, updatedAt: 42,
+});
+
+test("重复同步复用本地列表，更新名称保留偏好和凭证", () => {
+  const local = remember([], { ...seen("123456"), hostKey: "pin" }, 100);
+  const cloud = cloudDevice("123456");
+  assert.equal(mergeCloudDevices(local, []), local);
+  assert.equal(mergeCloudDevices(local, [cloud]), local);
+  const updated = mergeCloudDevices(local, [{ ...cloud, name: "work", alias: "desk" }]);
+  assert.deepEqual(updated, [{ ...local[0], name: "work", alias: "desk" }]);
+  assert.equal(local[0].name, "PC-123456");
+});
+
+test("同名设备换码仅替换本服务器的记录，不转移凭证", () => {
+  const old = remember([], { ...seen("111111", "PC"), hostKey: "pin" }, 100)[0];
+  const other = { ...old, server: "b" };
+  const result = mergeCloudDevices([old, other], [cloudDevice("222222", " pc "), cloudDevice("333333", "PC")]);
+  assert.equal(result.length, 2);
+  assert.equal(result[0], other);
+  assert.equal(result[1].code, "333333");
+  assert.equal(result[1].lastUsed, 42000);
+  assert.equal(result[1].hostKey, null);
+  assert.equal(result[1].resume, null);
+});
+
+test("同步时改名会释放旧名称，不合并空名称", () => {
+  const local = remember([], seen("111111", "old"), 100);
+  const result = mergeCloudDevices(local, [
+    cloudDevice("111111", "new"), cloudDevice("222222", "old"),
+    cloudDevice("333333", ""), cloudDevice("444444", " "),
+  ]);
+  assert.deepEqual(result.map((d) => d.code), ["111111", "222222", "333333", "444444"]);
 });

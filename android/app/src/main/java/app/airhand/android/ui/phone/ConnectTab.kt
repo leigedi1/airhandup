@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -118,6 +119,7 @@ import app.airhand.android.core.ExtensionResolution
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
+import app.airhand.android.core.canTakeover
 import app.airhand.android.data.SavedDevice
 import app.airhand.android.data.SessionUiStyle
 import app.airhand.android.data.Settings
@@ -203,10 +205,17 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val pendingActions by key(client) { client.pendingActions.collectAsState() }
     val presence by key(client) { client.devicePresence.collectAsState() }
     val hostState by HostState.flow.collectAsState()
-    val selfCode = (hostState.code ?: app.hostCodes.load()?.code?.toString())?.filter { it.isDigit() }.orEmpty()
-    val devices = app.devices.flow.collectAsState().value.filter {
-        it.server.equals(address, true) &&
-            (settings.showSelfDevice || selfCode.isEmpty() || it.code.filter(Char::isDigit) != selfCode)
+    val selfCode = (hostState.code ?: app.hostCodes.displayCode())?.filter(Char::isDigit).orEmpty()
+    val allDevices by app.devices.flow.collectAsState()
+    val devices = remember(allDevices, address, settings.showSelfDevice, selfCode) {
+        allDevices.filter {
+            it.server.equals(address, true) &&
+                (settings.showSelfDevice || selfCode.isEmpty() || it.code.filter(Char::isDigit) != selfCode)
+        }
+    }
+    // DeviceStore 已按最近使用时间排序，分组时保留这个顺序。
+    val (onlineDevices, offlineDevices) = remember(devices, presence) {
+        devices.partition { presence[it.code] == true }
     }
     val session by app.session.collectAsState()
     val phase = key(session) { session?.phase?.collectAsState()?.value }
@@ -253,8 +262,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var closingTerminal by remember { mutableStateOf<TerminalSession?>(null) }
     val clipHasText = rememberClipHasText()
 
-    LaunchedEffect(Unit) { app.account.init() }
-    LaunchedEffect(accountState.user?.id, address) {
+    LaunchedEffect(accountState.user?.id, address, hostState.code) {
         if (accountState.user != null) {
             runCatching {
                 app.account.syncDevices(
@@ -262,6 +270,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     app.settings.value.server,
                     hostState.code,
                     app.settings.deviceName(),
+                    automatic = true,
                 )
             }
         }
@@ -279,9 +288,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             error = reason
             errorCode = s.code
             if (reason.needsPairing) askUser = PairingPrompt(s.code, reason, s.mode, s.extension)
-            if (reason.kind == "hostBusy" && app.account.flow.value.user != null &&
-                s.code.filter { it.isDigit() } in app.account.flow.value.cloudCodes
-            ) {
+            if (reason.kind == "hostBusy" && app.account.flow.value.canTakeover(s.code)) {
                 takeoverPrompt = Triple(s.code, s.mode, s.extension)
             }
             app.endSession(s)
@@ -400,6 +407,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
 
     AnimatedContent(
         targetState = selectedDevice,
+        contentKey = { it?.id },
         modifier = modifier,
         transitionSpec = {
             if (targetState != null) {
@@ -418,7 +426,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             device = detailDevice,
             os = os,
             online = presence[detailDevice.code],
-            wallpaper = accountState.wallpapers["${detailDevice.server.lowercase()}/${detailDevice.code}"],
+            wallpaper = accountState.wallpapers[detailDevice.id],
             connecting = busyCode == detailDevice.code || detailDevice.code in connectingTerminals,
             waiting = waitingCode == detailDevice.code || detailDevice.code in waitingTerminals,
             error = if (errorCode == detailDevice.code && code != detailDevice.code) visibleError else null,
@@ -502,7 +510,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val onlineCount = devices.count { presence[it.code] == true }
+                    val onlineCount = onlineDevices.size
                     Text(
                         "${stringResource(R.string.my_devices)}  $onlineCount/${devices.size}",
                         style = MaterialTheme.typography.titleMedium,
@@ -669,50 +677,19 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             item(key = "server-error") { ServerProblemCard(serverError, onOpenSettings) }
         }
 
-        val sortedDevices = devices.sortedWith(
-            compareByDescending<SavedDevice> { presence[it.code] == true }
-                .thenByDescending { it.lastUsed },
-        )
         if (devices.isEmpty()) {
             item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
             item { EmptyDevices() }
         } else if (isUuHome) {
-            val onlineDevices = sortedDevices.filter { presence[it.code] == true }
-            val offlineDevices = sortedDevices.filter { presence[it.code] != true }
-            if (onlineDevices.isNotEmpty()) {
-                item(key = "uu-online-head") {
-                    UuSectionHeader("在线设备", onlineDevices.size, onlineExpanded) { onlineExpanded = !onlineExpanded }
-                }
-                if (onlineExpanded) {
-                    items(onlineDevices, key = { "uu-on-${it.id}" }) { d ->
-                        UuDeviceCard(
-                            device = d,
-                            os = OsKind.of(d.hostOs),
-                            online = true,
-                            wallpaper = accountState.wallpapers["${d.server.lowercase()}/${d.code}"],
-                            onClick = { selectedDeviceId = d.id },
-                        )
-                    }
-                }
+            val select: (SavedDevice) -> Unit = { selectedDeviceId = it.id }
+            deviceSection(onlineDevices, true, onlineExpanded, accountState.wallpapers, select) {
+                onlineExpanded = !onlineExpanded
             }
-            if (offlineDevices.isNotEmpty()) {
-                item(key = "uu-offline-head") {
-                    UuSectionHeader("离线设备", offlineDevices.size, offlineExpanded) { offlineExpanded = !offlineExpanded }
-                }
-                if (offlineExpanded) {
-                    items(offlineDevices, key = { "uu-off-${it.id}" }) { d ->
-                        UuDeviceCard(
-                            device = d,
-                            os = OsKind.of(d.hostOs),
-                            online = false,
-                            wallpaper = accountState.wallpapers["${d.server.lowercase()}/${d.code}"],
-                            onClick = { selectedDeviceId = d.id },
-                        )
-                    }
-                }
+            deviceSection(offlineDevices, false, offlineExpanded, accountState.wallpapers, select) {
+                offlineExpanded = !offlineExpanded
             }
         } else {
-            items(sortedDevices, key = { it.id }) { d ->
+            items(onlineDevices + offlineDevices, key = { it.id }) { d ->
                 val os = OsKind.of(d.hostOs)
                 DeviceRow(
                     d,
@@ -868,6 +845,31 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
     if (accountDialog) {
         AccountDialog(fromHome = true, onDismiss = { accountDialog = false })
+    }
+}
+
+private fun LazyListScope.deviceSection(
+    devices: List<SavedDevice>,
+    online: Boolean,
+    expanded: Boolean,
+    wallpapers: Map<String, String>,
+    select: (SavedDevice) -> Unit,
+    toggle: () -> Unit,
+) {
+    if (devices.isEmpty()) return
+    item(key = "uu-head-$online", contentType = "section") {
+        UuSectionHeader(if (online) "在线设备" else "离线设备", devices.size, expanded, toggle)
+    }
+    if (expanded) {
+        items(devices, key = { it.id }, contentType = { "device" }) { device ->
+            UuDeviceCard(
+                device = device,
+                os = OsKind.of(device.hostOs),
+                online = online,
+                wallpaper = wallpapers[device.id],
+                onClick = { select(device) },
+            )
+        }
     }
 }
 

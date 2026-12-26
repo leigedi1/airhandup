@@ -1,7 +1,5 @@
 package app.airhand.android.ui.phone
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,8 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,22 +69,6 @@ import app.airhand.android.controller.RemoteSession.Mode
 import app.airhand.android.core.Code
 import app.airhand.android.core.OsKind
 import app.airhand.android.data.SavedDevice
-
-@Composable
-internal fun rememberWallpaperBitmap(dataUrl: String?): ImageBitmap? {
-    return remember(dataUrl) {
-        if (dataUrl.isNullOrBlank()) return@remember null
-        val comma = dataUrl.indexOf(',')
-        val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
-        runCatching {
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048) return@remember null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
-    }
-}
 
 @Composable
 internal fun UuSectionHeader(

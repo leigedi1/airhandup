@@ -96,6 +96,9 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     val terminal by app.terminal.collectAsState()
     var category by rememberSaveable { mutableStateOf(SettingsCategory.GENERAL) }
 
+    // 在主界面初始化一次，切换底部标签时不重复拉取账户。
+    LaunchedEffect(app) { app.account.init() }
+
     // 连上了（或者在等对方上线时对方上线了）：打开远程画面
     LaunchedEffect(session) {
         val s = session ?: return@LaunchedEffect

@@ -52,8 +52,7 @@ class AirhandApp : Application() {
     /** 游戏按键的方案（控制电脑时叠在画面上的按钮） */
     lateinit var games: GameStore
         private set
-    lateinit var shortcuts: ShortcutStore
-        private set
+    val shortcuts by lazy { ShortcutStore(this) }
     private val controllers = mutableMapOf<String, ControllerClient>()
     private var foreground = false
     /** 远程页选中的连接。会话自己持有启动时的 ControllerClient。 */
@@ -95,7 +94,6 @@ class AirhandApp : Application() {
         hostCodes = HostCodeStore(this)
         pairing = PairingStore(this)
         games = GameStore(this, primary)
-        shortcuts = ShortcutStore(this)
         controller = selectedController()
         clipboard = Clipboard(this)
         account = AccountStore(this)

@@ -1,6 +1,7 @@
 package app.airhand.android.core
 
 import android.content.Context
+import android.os.SystemClock
 import app.airhand.android.BuildConfig
 import app.airhand.android.data.DeviceStore
 import app.airhand.android.data.JsonFile
@@ -13,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.WeakReference
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.sync.Mutex
 import java.net.URL
@@ -89,6 +91,19 @@ class AccountStore(context: Context) {
     internal val recovery = RecoveryKey(context)
     private val covers = File(context.cacheDir, "account-covers.json")
     private val syncLock = Mutex()
+    private var recentSync: RecentSync? = null
+
+    // 仅在自动刷新时复用刚成功的相同请求。设备或本机信息变更后立即同步。
+    private class RecentSync(
+        devices: List<SavedDevice>, val server: String, val code: String?, val name: String,
+        val completedAt: Long = SystemClock.elapsedRealtime(),
+    ) {
+        private val source = WeakReference(devices)
+
+        fun matches(list: List<SavedDevice>, primary: String, localCode: String?, localName: String) =
+            source.get() === list && server == primary && code == localCode && name == localName &&
+                SystemClock.elapsedRealtime() - completedAt < 15_000L
+    }
     private var restored = false
     private val file = File(context.filesDir, "account.json")
     val baseUrl: String = BuildConfig.DEFAULT_ACCOUNT_URL.trim().trimEnd('/')
@@ -204,7 +219,7 @@ class AccountStore(context: Context) {
             synchronized(this@AccountStore) {
                 if (_flow.value.token == token) {
                     val user = res.optJSONObject("user")?.let(AccountUser::parse)
-                    if (user != null) persist(token, user)
+                    if (user != null && user != _flow.value.user) persist(token, user)
                     _flow.value = _flow.value.copy(user = user, smtpConfigured = res.optBoolean("smtp"))
                 }
             }
@@ -219,6 +234,7 @@ class AccountStore(context: Context) {
     private fun clearSession(token: String) {
         if (_flow.value.token != token) return
         persist("", null)
+        recentSync = null
         _flow.value = AccountState(smtpConfigured = _flow.value.smtpConfigured)
     }
 
@@ -227,6 +243,7 @@ class AccountStore(context: Context) {
         val token = res.getString("token")
         val user = AccountUser.parse(res.getJSONObject("user"))
         persist(token, user, emptySet())
+        recentSync = null
         _flow.value = AccountState(token = token, user = user, smtpConfigured = res.optBoolean("smtp"))
         return user
     }
@@ -322,21 +339,22 @@ class AccountStore(context: Context) {
         primaryServer: String,
         localCode: String?,
         localName: String,
+        automatic: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         restoreCovers()
         val snapshot = _flow.value
         val user = snapshot.user ?: return@withContext
         if (snapshot.token.isEmpty() || baseUrl.isEmpty()) return@withContext
         syncLock.lock()
-        if (_flow.value.token != snapshot.token) {
-            syncLock.unlock()
-            return@withContext
-        }
-        synchronized(this@AccountStore) {
-            if (_flow.value.token == snapshot.token) _flow.value = _flow.value.copy(syncing = true)
-        }
         try {
             val localList = deviceStore.flow.value
+            synchronized(this@AccountStore) {
+                if (_flow.value.token != snapshot.token) return@withContext
+                if (automatic && recentSync?.matches(localList, primaryServer, localCode, localName) == true) {
+                    return@withContext
+                }
+                _flow.value = _flow.value.copy(syncing = true)
+            }
             val arr = JSONArray()
             for (d in localList) {
                 arr.put(
@@ -365,6 +383,7 @@ class AccountStore(context: Context) {
             if (_flow.value.token != snapshot.token) return@withContext
             val wpMap = mutableMapOf<String, String>()
             val codeSet = mutableSetOf<String>()
+            val incoming = ArrayList<SavedDevice>(cloud.length())
             for (i in 0 until cloud.length()) {
                 if (_flow.value.token != snapshot.token) return@withContext
                 val o = cloud.optJSONObject(i) ?: continue
@@ -374,42 +393,39 @@ class AccountStore(context: Context) {
                 val wp = o.optString("wallpaper").trim()
                 if (srv.isEmpty() || code.isEmpty()) continue
                 codeSet.add(code.filter { it.isDigit() })
-                if (wp.isNotEmpty()) wpMap["${srv.lowercase()}/$code"] = wp
-                // Remove older duplicate with same (server, name) and different code
-                if (name.isNotEmpty()) {
-                    deviceStore.flow.value
-                        .filter { it.server.equals(srv, true) && it.code != code && it.hostName.equals(name, true) }
-                        .forEach { deviceStore.delete(it.id) }
-                }
-                if (deviceStore.flow.value.none { it.server.equals(srv, true) && it.code == code }) {
-                    deviceStore.restore(
-                        SavedDevice(
-                            code = code,
-                            server = srv,
-                            alias = o.optStringOrNull("alias"),
-                            hostName = name,
-                            hostOs = o.optString("os"),
-                            lastUsed = o.optLong("updatedAt") * 1000L,
-                        ),
-                    )
-                }
+                val device = SavedDevice(
+                    code = code,
+                    server = srv,
+                    alias = o.optStringOrNull("alias"),
+                    hostName = name,
+                    hostOs = o.optString("os"),
+                    lastUsed = o.optLong("updatedAt") * 1000L,
+                )
+                incoming.add(device)
+                if (wp.isNotEmpty()) wpMap[device.id] = wp
             }
             synchronized(this@AccountStore) {
                 if (_flow.value.token != snapshot.token) return@withContext
+                deviceStore.mergeCloud(incoming)
                 val current = _flow.value
-                _flow.value = current.copy(lastSyncedAt = System.currentTimeMillis(), wallpapers = wpMap, cloudCodes = codeSet)
-                persist(current.token, current.user, codeSet)
-                if (current.wallpapers != wpMap) runCatching {
+                if (current.cloudCodes != codeSet) persist(current.token, current.user, codeSet)
+                val coversChanged = current.wallpapers != wpMap
+                if (coversChanged) runCatching {
                     val data = JSONObject().put("owner", user.id).put("service", baseUrl).put("images", JSONObject(wpMap))
                     JsonFile.write(covers, protection.seal(data.toString()))
                 }
+                recentSync = RecentSync(localList, primaryServer, localCode, localName)
+                _flow.value = current.copy(
+                    syncing = false, lastSyncedAt = System.currentTimeMillis(),
+                    wallpapers = if (coversChanged) wpMap else current.wallpapers, cloudCodes = codeSet,
+                )
             }
         } catch (e: AccountHttpException) {
             if (e.status == 401) clearSession(snapshot.token)
             throw e
         } finally {
             synchronized(this@AccountStore) {
-                if (_flow.value.token == snapshot.token) _flow.value = _flow.value.copy(syncing = false)
+                if (_flow.value.token == snapshot.token && _flow.value.syncing) _flow.value = _flow.value.copy(syncing = false)
             }
             syncLock.unlock()
         }

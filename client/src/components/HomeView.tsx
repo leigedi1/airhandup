@@ -2,7 +2,7 @@
 // Left sidebar: collapsible "我的设备" (online lit with green dot + blue OS icon, offline dimmed) + pinned "设置"
 // Right card: selected device header (● 在线 + name + ⋮ menu), dark hero preview banner with "进入桌面 →",
 //             attached quick-action bar, and compact bottom strip for local host control code & autostart toggle.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canTakeoverCode, useAccount } from "../lib/account";
 import {
   fmtCode,
@@ -16,7 +16,6 @@ import {
   setAutoHostMute,
   setAutoPrivacy,
   setDeviceQuality,
-  syncAccountDevices,
 } from "../lib/actions";
 import { api, type Codec, type DevicePresence, type HostState, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
@@ -71,9 +70,9 @@ export function HomeView() {
   const showSelfDevice = useStore((s) => s.showSelfDevice);
   const host = useStore((s) => s.host);
   const selfCode = host?.code?.replace(/\D/g, "") ?? "";
-  const devices = allDevices.filter(
+  const devices = useMemo(() => allDevices.filter(
     (d) => d.server === relay.server && (showSelfDevice || !selfCode || d.code.replace(/\D/g, "") !== selfCode),
-  );
+  ), [allDevices, relay.server, showSelfDevice, selfCode]);
   const savingServers = useStore((s) => s.savingServers);
   const sessions = useStore((s) => s.sessions);
   const preset = useStore((s) => s.draft.preset);
@@ -92,20 +91,23 @@ export function HomeView() {
     return relay.link.watchDevices(relay.server, allDevices, setPresence);
   }, [relay.link, relay.server, allDevices, savingServers]);
 
-  const desktops = new Map(
+  const desktops = useMemo(() => new Map(
     sessions
       .filter(isDesktop)
       .filter((s) => s.server === relay.server && s.mode === "desktop")
       .map((s) => [s.code, s]),
-  );
+  ), [sessions, relay.server]);
 
-  // 在线设备排在最前面，其余按最近连接排序
-  const sortedDevices = [...devices].sort((a, b) => {
-    const aOn = desktops.has(a.code) || presence.get(a.code) === true ? 1 : 0;
-    const bOn = desktops.has(b.code) || presence.get(b.code) === true ? 1 : 0;
-    if (aOn !== bOn) return bOn - aOn;
-    return b.lastUsed - a.lastUsed;
-  });
+  const { sortedDevices, onlineCount } = useMemo(() => {
+    const online: SavedDevice[] = [];
+    const offline: SavedDevice[] = [];
+    for (const d of devices) {
+      const group = desktops.has(d.code) || presence.get(d.code) === true ? online : offline;
+      group.push(d);
+    }
+    const byRecent = (a: SavedDevice, b: SavedDevice) => b.lastUsed - a.lastUsed;
+    return { sortedDevices: online.sort(byRecent).concat(offline.sort(byRecent)), onlineCount: online.length };
+  }, [devices, desktops, presence]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState("");
@@ -117,11 +119,6 @@ export function HomeView() {
   const draftError = useStore((s) => s.draft.error);
   const draftCode = useStore((s) => s.draft.code);
   const draftMode = useStore((s) => s.draft.mode);
-
-  // 自动与云端账户同步设备列表
-  useEffect(() => {
-    if (user && relay.server) void syncAccountDevices().catch(() => {});
-  }, [user?.id, relay.server, host?.code]);
 
   // 响应标题栏 "+" 或 Ctrl+T：切到控制码连接表单
   const lastFocusRef = useRef(homeFocus);
@@ -136,14 +133,10 @@ export function HomeView() {
 
   // 选中的设备被移除或切换了服务器时自动修正选中项
   useEffect(() => {
-    if (devices.length === 0) {
-      setSelectedCode(null);
-      return;
-    }
-    if (!selectedCode || !devices.some((d) => d.code === selectedCode)) {
+    if (!selectedCode || !sortedDevices.some((d) => d.code === selectedCode)) {
       setSelectedCode(sortedDevices[0]?.code ?? null);
     }
-  }, [devices.length, selectedCode, relay.server]);
+  }, [sortedDevices, selectedCode]);
 
   useEffect(() => {
     if (!removed) return;
@@ -151,9 +144,11 @@ export function HomeView() {
     return () => clearTimeout(timer);
   }, [removed]);
 
-  const shownDevices = sortedDevices.filter((d) => matchDevice(d, query));
-  const onlineCount = devices.filter((d) => desktops.has(d.code) || presence.get(d.code) === true).length;
-  const selectedDevice = devices.find((d) => d.code === selectedCode) ?? null;
+  const shownDevices = useMemo(
+    () => query ? sortedDevices.filter((d) => matchDevice(d, query)) : sortedDevices,
+    [sortedDevices, query],
+  );
+  const selectedDevice = useMemo(() => devices.find((d) => d.code === selectedCode) ?? null, [devices, selectedCode]);
   const connectDisabled = busy || relay.status.state !== "connected";
 
   const openDevice = (d: SavedDevice, mode: Draft["mode"]) => {

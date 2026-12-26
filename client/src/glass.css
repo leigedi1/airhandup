@@ -103,7 +103,7 @@
 .titlebar {
   background: color-mix(in oklab, var(--chrome) 72%, transparent);
 }
-.titlebar .dot, .status-pill .dot, .device-sub .dot { box-shadow: 0 0 9px color-mix(in oklab, currentColor 20%, transparent); }
+.titlebar .dot, .status-pill .dot { box-shadow: 0 0 9px color-mix(in oklab, currentColor 20%, transparent); }
 .status-pill.good { color: var(--text-2); }
 .pill-btn.server:hover { box-shadow: inset 0 0 0 1px var(--border-2); }
 .tab.active, .title-btn.on, .segmented button.active, .nav-item.active { color: var(--text); }
