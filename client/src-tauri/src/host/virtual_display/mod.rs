@@ -166,6 +166,9 @@ struct Wanted {
     extension_layout: Option<ExtensionLayout>,
     /// 只在建屏、转向、主动移动时排一次，不覆盖用户随后在系统设置中的微调。
     placement_pending: bool,
+    /// 驱动不支持请求尺寸时，经 Windows 回读确认的独立屏尺寸。共享和驱动配置仍按原请求判断。
+    #[cfg(windows)]
+    extension_fallback: Option<ExtensionResolution>,
     /// 本机的连接策略，与当前是否正在防窥分开。
     policy: PrivacyPolicy,
     /// 打开了防窥的会话
@@ -321,6 +324,54 @@ impl Wanted {
             .any(|s| !matches!(s, Extension::Failed))
     }
 
+    #[cfg(windows)]
+    fn effective_layout(&self) -> Option<ExtensionLayout> {
+        let mut layout = self.extension_layout?;
+        if let Some(size) = self.extension_fallback {
+            layout.size = size;
+        }
+        Some(layout)
+    }
+
+    #[cfg(windows)]
+    fn extension_wait(&self, now: Instant) -> Duration {
+        self.extensions
+            .values()
+            .filter_map(|state| match state {
+                Extension::Starting(start) => Some(now.saturating_duration_since(*start)),
+                _ => None,
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    fn placed_windows(&mut self, requested: ExtensionLayout, actual: ExtensionLayout) {
+        if self.extension_layout != Some(requested)
+            || !self.extending()
+            || self.on
+            || self.stopping
+            || self.privacy(Instant::now())
+            || self.controls.layout.is_some()
+        {
+            return;
+        }
+        let fallback = (requested.size != actual.size).then_some(actual.size);
+        if self.placement_pending
+            || self.extension_fallback != fallback
+            || actual.position != requested.position
+        {
+            tracing::info!(?requested, ?actual, "extended display mode negotiated");
+            self.extension_fallback = fallback;
+            self.extension_layout = Some(ExtensionLayout {
+                position: actual.position,
+                ..requested
+            });
+            self.placement_pending = false;
+            displays_changed();
+        }
+    }
+
     fn extension_shared(&self, id: u64) -> bool {
         self.extensions
             .iter()
@@ -332,6 +383,7 @@ impl Wanted {
         &mut self,
         id: u64,
         adjust: impl FnOnce(&mut ExtensionLayout),
+        retry_mode: bool,
         now: Instant,
     ) -> Option<ExtensionResolution> {
         let mut layout = self.extension_layout?;
@@ -346,8 +398,12 @@ impl Wanted {
             return None;
         }
         adjust(&mut layout);
-        if self.extension_layout == Some(layout) {
+        if self.extension_layout == Some(layout) && !retry_mode {
             return None;
+        }
+        #[cfg(windows)]
+        if retry_mode || self.extension_layout.map(|l| l.size) != Some(layout.size) {
+            self.extension_fallback = None;
         }
         self.extension_layout = Some(layout);
         self.placement_pending = true;
@@ -361,6 +417,13 @@ impl Wanted {
         landscape: bool,
         now: Instant,
     ) -> Option<ExtensionResolution> {
+        // 兼容模式可能是横屏，而原请求是竖屏。再次选择竖屏也要真正重试。
+        #[cfg(windows)]
+        let retry = self
+            .extension_fallback
+            .is_some_and(|s| (s.width > s.height) != landscape);
+        #[cfg(not(windows))]
+        let retry = false;
         self.adjust_extension(
             id,
             |layout| {
@@ -369,16 +432,17 @@ impl Wanted {
                     std::mem::swap(&mut size.width, &mut size.height);
                 }
             },
+            retry,
             now,
         )
     }
 
     fn position_extension(&mut self, id: u64, position: ExtensionPosition, now: Instant) -> bool {
-        self.adjust_extension(id, |layout| layout.position = position, now)
+        self.adjust_extension(id, |layout| layout.position = position, false, now)
             .is_some()
     }
 
-    #[cfg(any(windows, target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", test))]
     fn placed(&mut self, layout: ExtensionLayout) {
         if self.extension_layout == Some(layout) && self.placement_pending {
             self.placement_pending = false;
@@ -412,6 +476,7 @@ impl Wanted {
                 self.placement_pending = layout.is_some();
                 #[cfg(windows)]
                 {
+                    self.extension_fallback = None;
                     self.controls.extension_scale = 0;
                 }
             } else if let Some(layout) = layout
@@ -741,6 +806,25 @@ impl Lease {
         w.poke();
         // 共用已有屏、尺寸冲突或防窥时可能没有系统显示事件。
         displays_changed();
+    }
+
+    pub fn extension_size(
+        &self,
+        requested: Option<ExtensionResolution>,
+    ) -> Option<ExtensionResolution> {
+        #[cfg(windows)]
+        if requested.is_some() {
+            let w = HUB.wants.lock().unwrap();
+            if w.extension_layout.map(|l| l.size) == requested
+                && matches!(
+                    w.extensions.get(&self.session_id),
+                    Some(Extension::Starting(_) | Extension::On)
+                )
+            {
+                return w.effective_layout().map(|l| l.size);
+            }
+        }
+        requested
     }
 
     pub fn extension_details(&self) -> (bool, Option<ExtensionPosition>) {
@@ -1273,6 +1357,44 @@ mod tests {
             size: ExtensionResolution { width, height },
             position,
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn extension_fallback_requires_placement_and_is_scoped_to_the_request() {
+        let mut w = Wanted {
+            running: true,
+            usable: true,
+            sessions: HashSet::from([1, 2, 3]),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let request = layout(1260, 2800, ExtensionPosition::Right);
+        let compatible = layout(1080, 1920, ExtensionPosition::Right);
+        w.set_extension(1, true, Some(request), now);
+        w.placed_windows(compatible, compatible);
+        assert_eq!(w.extension(1, true, now), ExtensionState::Starting);
+        w.placed_windows(request, compatible);
+        assert_eq!(w.effective_layout(), Some(compatible));
+        assert_eq!(w.extension(1, false, now), ExtensionState::Starting);
+        assert_eq!(w.extension(1, true, now), ExtensionState::On);
+        w.set_extension(2, true, Some(request), now);
+        assert_eq!(w.extension(2, true, now), ExtensionState::On);
+        w.set_extension(3, true, Some(compatible), now);
+        assert_eq!(w.extension(3, true, now), ExtensionState::Failed);
+        w.leave(2, now);
+        assert!(w.orient_extension(1, true, now).is_some());
+        assert!(w.extension_fallback.is_none());
+        w.placed_windows(request, compatible);
+        assert!(w.placement_pending);
+        w.set_extension(1, false, None, now);
+        w.set_extension(1, true, Some(request), now);
+        assert_eq!(w.effective_layout(), Some(request));
+        w.placed_windows(request, layout(1920, 1080, ExtensionPosition::Right));
+        assert_eq!(w.extension(1, true, now), ExtensionState::On);
+        assert_eq!(w.orient_extension(1, false, now), Some(request.size));
+        assert!(w.placement_pending);
+        assert!(w.extension_fallback.is_none());
     }
 
     #[test]

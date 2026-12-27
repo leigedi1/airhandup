@@ -287,10 +287,14 @@ fn extension_path<'a>(
     cfg: &'a Config,
     displays: &mut Displays,
 ) -> Option<&'a DISPLAYCONFIG_PATH_INFO> {
-    let vd = cfg
+    let mut virtual_paths = cfg
         .paths
         .iter()
-        .find(|p| active(p) && p.targetInfo.targetAvailable.as_bool() && displays.is_virtual(p))?;
+        .filter(|p| active(p) && displays.is_virtual(p));
+    let vd = virtual_paths.next()?;
+    if !vd.targetInfo.targetAvailable.as_bool() || virtual_paths.next().is_some() {
+        return None;
+    }
     let pos = source_mode(cfg, vd)?.position;
     if (pos.x, pos.y) == (0, 0) {
         return None;
@@ -633,13 +637,41 @@ pub(super) fn sync_layout(
         .collect()
 }
 
-pub(super) fn extend(layout: ExtensionLayout) -> Result<()> {
+/// extended_config 把唯一的虚拟源模式追加在最后。只让 Windows 为这个新源选模式，
+/// 保留所有本机输出、源、位置和刷新率，也不启用其它未使用的显示器。
+fn use_driver_mode(config: &mut Config) -> Result<()> {
+    let vd = config.paths.last_mut().context("missing virtual path")?;
+    ensure!(
+        config.modes.len().checked_sub(1) == Some(source_mode_idx(vd) as usize),
+        "unexpected virtual mode index"
+    );
+    vd.sourceInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    config.modes.pop();
+    Ok(())
+}
+
+pub(super) fn extend(layout: ExtensionLayout, automatic: bool) -> Result<()> {
     let cfg = query(QDC_ALL_PATHS)?;
     let mut displays = Displays::new();
     if extension_path(&cfg, &mut displays).is_some() {
         return Ok(());
     }
-    let c = extended_config(&cfg, &mut displays, layout)?;
+    ensure!(
+        cfg.paths
+            .iter()
+            .filter(|p| active(p) && displays.is_virtual(p))
+            .count()
+            <= 1,
+        "multiple active virtual displays"
+    );
+    let mut c = extended_config(&cfg, &mut displays, layout)?;
+    if automatic {
+        use_driver_mode(&mut c)?;
+    }
+    ensure!(
+        same_layout(&cfg, &query(QDC_ONLY_ACTIVE_PATHS)?),
+        "display topology changed before extending"
+    );
     apply_extension(&c)
 }
 
@@ -686,6 +718,51 @@ pub(super) fn position_extension(layout: ExtensionLayout) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Windows 拒绝移动时，从新查询的活动路径确认实际方向，绝不使用刚提交的候选配置。
+pub(super) fn current_extension() -> Option<ExtensionLayout> {
+    existing_extension(&query(QDC_ONLY_ACTIVE_PATHS).ok()?, &mut Displays::new())
+}
+
+fn existing_extension(cfg: &Config, displays: &mut Displays) -> Option<ExtensionLayout> {
+    use super::{ExtensionPosition::*, ExtensionResolution};
+    let vd = extension_path(cfg, displays)?;
+    let b = bounds(cfg, vd).ok()?;
+    let size = ExtensionResolution {
+        width: b.width,
+        height: b.height,
+    };
+    if !size.valid() {
+        return None;
+    }
+    let edges = |r: Bounds| {
+        let (x, y) = (i64::from(r.x), i64::from(r.y));
+        (x, y, x + i64::from(r.width), y + i64::from(r.height))
+    };
+    let (x, y, right, bottom) = edges(b);
+    let mut side = None;
+    for local in cfg
+        .paths
+        .iter()
+        .filter(|p| active(p) && !displays.is_virtual(p))
+    {
+        let (l, t, r, b) = edges(bounds(cfg, local).ok()?);
+        let dx = right.min(r) - x.max(l);
+        let dy = bottom.min(b) - y.max(t);
+        if dx > 0 && dy > 0 {
+            return None;
+        }
+        if dx == 0 && dy > 0 {
+            side = Some(if x == r { Right } else { Left });
+        } else if dy == 0 && dx > 0 {
+            side = Some(if y == b { Below } else { Above });
+        }
+    }
+    Some(ExtensionLayout {
+        size,
+        position: side?,
+    })
 }
 
 fn apply_extension(c: &Config) -> Result<()> {
@@ -1127,6 +1204,7 @@ mod tests {
             ]),
         };
         assert!(extension_path(&cfg, &mut displays).is_none());
+        assert!(existing_extension(&cfg, &mut displays).is_none());
         assert!(
             independent_source_in(&cfg, &mut displays).is_err(),
             "never write through a clone"
@@ -1139,6 +1217,30 @@ mod tests {
             position: ExtensionPosition::Right,
         };
         assert!(move_extension(&mut cfg, &mut displays, layout).is_err());
+        let mut auto = extended_config(&cfg, &mut displays, layout).unwrap();
+        use_driver_mode(&mut auto).unwrap();
+        assert_eq!(auto.modes.len(), 2);
+        assert_eq!(auto.paths.len(), 3);
+        assert_eq!(
+            source_mode_idx(&auto.paths[2]),
+            DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+        );
+        assert_eq!(source(&auto.paths[2]), (0, 2));
+        for (old, new) in cfg.paths[..2].iter().zip(&auto.paths) {
+            assert_eq!(source(old), source(new));
+            assert_eq!(target(old), target(new));
+            let m = source_mode(&auto, new).unwrap();
+            let original = source_mode(&cfg, old).unwrap();
+            assert_eq!(
+                (m.position.x, m.position.y, m.width, m.height),
+                (
+                    original.position.x,
+                    original.position.y,
+                    original.width,
+                    original.height
+                )
+            );
+        }
         let mut next = extended_config(&cfg, &mut displays, layout).unwrap();
         let vd = extension_path(&next, &mut displays).expect("separate desktop");
         assert_eq!(independent_source_in(&next, &mut displays).unwrap().0.id, 2);
@@ -1189,11 +1291,23 @@ mod tests {
             assert!(!move_extension(&mut next, &mut displays, placed).unwrap());
             let built = extended_config(&cfg, &mut displays, placed).unwrap();
             for c in [&next, &built] {
+                assert_eq!(existing_extension(c, &mut displays), Some(placed));
                 for (p, point) in c.paths.iter().zip([(0, 0), (1600, -100), expected]) {
                     let pos = source_mode(c, p).unwrap().position;
                     assert_eq!((pos.x, pos.y), point);
                 }
             }
+        }
+        // Windows 自动排在主屏左侧，纵向有偏移。重叠或不相邻都不能接管。
+        let idx = source_mode_idx(&next.paths[2]) as usize;
+        next.modes[idx].Anonymous.sourceMode.position = POINTL { x: -1080, y: -50 };
+        assert_eq!(
+            existing_extension(&next, &mut displays).unwrap().position,
+            ExtensionPosition::Left
+        );
+        for x in [-1070, -1100] {
+            next.modes[idx].Anonymous.sourceMode.position = POINTL { x, y: -50 };
+            assert!(existing_extension(&next, &mut displays).is_none());
         }
         cfg.paths.pop();
         assert!(

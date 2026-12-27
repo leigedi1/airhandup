@@ -822,6 +822,9 @@
     <string name="tv_scale_stretch">Stretch</string>
     <string name="settings_search">Search settings</string>
     <string name="settings_no_results">No matching settings. Try another keyword.</string>
+    <string name="glass_transparency">Glass transparency</string>
+    <string name="glass_refraction">Edge refraction</string>
+    <string name="glass_reset">Reset to default</string>
     <string name="settings_appearance">Appearance and language</string>
     <string name="settings_display">Display</string>
     <string name="settings_diagnostics">Diagnostics</string>

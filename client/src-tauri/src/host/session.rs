@@ -555,7 +555,8 @@ impl Desktop {
             && let Some(state) = state
         {
             let landscape = self
-                .extension
+                .screens
+                .extension_size(self.extension)
                 .filter(|s| s.width != s.height)
                 .map(|s| s.width > s.height);
             let (shared, position) = self
@@ -584,7 +585,7 @@ impl Desktop {
         let (mut now, screen) =
             list_displays(self.extension.is_none().then_some(&self.screens)).await;
         // 切换显示模式的瞬间可能列不出来，不用空列表代替上一份，也不能用旧列表确认新屏就绪。
-        let index = extension_index(&now, &screen, self.extension);
+        let index = extension_index(&now, &screen, self.screens.extension_size(self.extension));
         if now.is_empty() {
             now.clone_from(&self.displays);
         }

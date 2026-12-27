@@ -11,6 +11,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsTest {
+    @Test fun glassStyleDefaultsBoundsAndRoundTrip() {
+        assertEquals(GlassStyle(50, 65), Settings.parse(JSONObject()).glass)
+        val saved = Settings(glass = GlassStyle(83, 0))
+        assertEquals(saved.glass, Settings.parse(saved.toJson()).glass)
+        val invalid = JSONObject().put("glassTransparency", -1).put("glassRefraction", 125)
+        assertEquals(GlassStyle(0, 100), Settings.parse(invalid).glass)
+    }
+
     @Test fun routePreferenceDefaultsAndRoundTrips() {
         assertEquals(RoutePolicy.AUTO, Settings.parse(JSONObject()).route)
         assertEquals(RoutePolicy.AUTO, Settings.parse(JSONObject().put("route", "unknown")).route)

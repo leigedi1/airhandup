@@ -94,6 +94,8 @@ enum class WheelMode(val id: String) {
     }
 }
 
+data class GlassStyle(val transparency: Int = 50, val refraction: Int = 65)
+
 data class Settings(
     /** 主服务器 host:port，共享本机始终用它。 */
     val server: String = BuildConfig.DEFAULT_SERVER.trim(),
@@ -184,6 +186,7 @@ data class Settings(
     val showVirtualMouse: Boolean = false,
     val mouseButtonScale: Float = 1.0f,
     val showSelfDevice: Boolean = false,
+    val glass: GlassStyle = GlassStyle(),
     val keysBarExpanded: Boolean = true,
     val barKeys: List<String> = BarKeys.defaults,
     val hideSystemPointer: Boolean = false,
@@ -248,6 +251,8 @@ data class Settings(
         .put("showVirtualMouse", showVirtualMouse)
         .put("mouseButtonScale", mouseButtonScale.toDouble())
         .put("showSelfDevice", showSelfDevice)
+        .put("glassTransparency", glass.transparency)
+        .put("glassRefraction", glass.refraction)
         .put("keysBarExpanded", keysBarExpanded)
         .put("barKeys", JSONArray(barKeys))
         .put("hideSystemPointer", hideSystemPointer)
@@ -325,6 +330,10 @@ data class Settings(
                 showVirtualMouse = o.optBoolean("showVirtualMouse", d.showVirtualMouse),
                 mouseButtonScale = o.optDouble("mouseButtonScale", d.mouseButtonScale.toDouble()).toFloat().coerceIn(0.6f, 1.6f),
                 showSelfDevice = o.optBoolean("showSelfDevice", d.showSelfDevice),
+                glass = GlassStyle(
+                    transparency = o.optInt("glassTransparency", d.glass.transparency).coerceIn(0, 100),
+                    refraction = o.optInt("glassRefraction", d.glass.refraction).coerceIn(0, 100),
+                ),
                 keysBarExpanded = o.optBoolean("keysBarExpanded", d.keysBarExpanded),
                 barKeys = BarKeys.parse(o.optJSONArray("barKeys")),
                 hideSystemPointer = o.optBoolean("hideSystemPointer", d.hideSystemPointer),

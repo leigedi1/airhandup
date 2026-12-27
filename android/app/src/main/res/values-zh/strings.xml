@@ -813,6 +813,9 @@
     <string name="tv_scale_stretch">拉伸全屏</string>
     <string name="settings_search">搜索设置</string>
     <string name="settings_no_results">未找到相关设置</string>
+    <string name="glass_transparency">玻璃透明度</string>
+    <string name="glass_refraction">边缘折射</string>
+    <string name="glass_reset">恢复默认</string>
     <string name="settings_appearance">外观与语言</string>
     <string name="settings_display">画面显示</string>
     <string name="settings_diagnostics">诊断</string>

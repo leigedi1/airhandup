@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import app.airhand.android.ui.GlassTabRow
+import app.airhand.android.ui.LocalGlassBackdrop
+import app.airhand.android.ui.LocalGlassStyle
 import app.airhand.android.ui.LocalNavigationHeight
 import app.airhand.android.ui.glassPill
 import app.airhand.android.ui.glassSource
@@ -31,6 +33,8 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,12 +44,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -86,6 +92,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -105,6 +112,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -114,6 +122,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,6 +143,7 @@ import app.airhand.android.data.AppLanguage
 import app.airhand.android.core.RoutePolicy
 import app.airhand.android.data.Relay
 import app.airhand.android.data.SessionUiStyle
+import app.airhand.android.data.GlassStyle
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
@@ -234,9 +246,11 @@ internal fun SettingsTab(
         SettingsGroup(
             SettingsCategory.GENERAL, R.string.settings_appearance,
             R.string.settings_language, R.string.settings_home, R.string.settings_menu, R.string.settings_self, R.string.settings_menu_desc,
-            keywords = "壁纸 封面 风格 预览 自连 首页 列表 wallpaper cover",
+            R.string.glass_transparency, R.string.glass_refraction,
+            keywords = "壁纸 封面 风格 预览 自连 首页 列表 毛玻璃 胶囊 透明度 畸变 折射 导航栏 搜索框 wallpaper cover glass blur distortion",
         ) {
             Item(Icons.Outlined.Language, stringResource(R.string.settings_language), languageName(language)) { dialog = "language" }
+            GlassControls { style -> app.updateSettings { it.copy(glass = style) } }
             Toggle(
                 Icons.Outlined.StayCurrentLandscape,
                 stringResource(R.string.settings_home),
@@ -1090,6 +1104,65 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
             ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun GlassControls(onSave: (GlassStyle) -> Unit) {
+    var style by LocalGlassStyle.current
+    val refractionAvailable = LocalGlassBackdrop.current?.canRefract == true
+    val default = GlassStyle()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        GlassSlider(
+            stringResource(R.string.glass_transparency), style.transparency,
+            onChange = { style = style.copy(transparency = it) },
+            onFinish = { onSave(style) },
+        )
+        if (refractionAvailable) {
+            GlassSlider(
+                stringResource(R.string.glass_refraction), style.refraction,
+                onChange = { style = style.copy(refraction = it) },
+                onFinish = { onSave(style) },
+            )
+        }
+        TextButton(
+            modifier = Modifier.align(Alignment.End),
+            enabled = style != default,
+            onClick = { style = default; onSave(default) },
+        ) { Text(stringResource(R.string.glass_reset)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlassSlider(title: String, value: Int, onChange: (Int) -> Unit, onFinish: () -> Unit) {
+    val percent = "$value%"
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(percent, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+    Slider(
+        modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = title
+            stateDescription = percent
+        },
+        value = value.toFloat(),
+        valueRange = 0f..100f,
+        onValueChange = { onChange((it + .5f).toInt().coerceIn(0, 100)) },
+        onValueChangeFinished = onFinish,
+        thumb = {
+            Box(
+                Modifier.size(22.dp).shadow(3.dp, CircleShape)
+                    .background(Color.White, CircleShape)
+                    .border(1.dp, colors.primary.copy(alpha = .3f), CircleShape),
+            )
+        },
+        track = { slider ->
+            Box(Modifier.fillMaxWidth().height(6.dp).background(colors.surfaceContainerHighest, CircleShape)) {
+                Box(Modifier.fillMaxWidth(slider.value / 100f).height(6.dp).background(colors.primary, CircleShape))
+            }
+        },
     )
 }
 

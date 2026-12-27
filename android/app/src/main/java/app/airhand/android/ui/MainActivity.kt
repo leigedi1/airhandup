@@ -158,9 +158,11 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     }
 
     val backdrop = rememberGlassBackdrop()
+    // 拖动中只更新玻璃预览，结束后由设置页保存。
+    val glass = remember(app) { mutableStateOf(app.settings.value.glass) }
     val keyboardOpen = WindowInsets.isImeVisible
     val direction = LocalLayoutDirection.current
-    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+    CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalGlassStyle provides glass) {
         Scaffold(
             modifier = Modifier.imePadding(),
             snackbarHost = { SnackbarHost(snackbar) },

@@ -28,6 +28,8 @@ const WATCH: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
 /// 启用之后这么久虚拟显示器还没出来，防窥就算失败
 const APPEAR: Duration = Duration::from_secs(15);
+const COMPATIBLE_MODE_AFTER: Duration = Duration::from_secs(3);
+const DRIVER_MODE_AFTER: Duration = Duration::from_secs(6);
 /// 查不到显示设置时，先这么多次每 [`BUSY`] 再看一次，之后每 5 秒
 const LOOK_TRIES: u32 = 10;
 /// 连着这么多轮都要"只留虚拟显示器"（改不成，或者改完了又被放回去），防窥就算失败
@@ -67,6 +69,8 @@ fn run() {
             wants,
             stopping,
             layout,
+            effective_layout,
+            extension_wait,
             placement_pending,
             screen,
             usable,
@@ -105,6 +109,8 @@ fn run() {
                 wants,
                 w.stopping,
                 w.extension_layout,
+                w.effective_layout(),
+                w.extension_wait(now),
                 w.placement_pending,
                 w.wants_saver(now),
                 w.usable,
@@ -256,6 +262,10 @@ fn run() {
         } else {
             mode
         };
+        // 驱动按原请求登记模式，兼容尺寸只用于这次桌面，不能因此重启设备。
+        let attempt = effective_layout
+            .filter(|_| wants.extend && physical && manual.is_none())
+            .map(|layout| extension_attempt(layout, extension_wait, facts.as_ref()));
         let reload = wants.extend
             && size.is_some()
             && physical
@@ -359,6 +369,11 @@ fn run() {
             && f.virtual_active
             && (!physical || f.extended)
         {
+            let target = attempt.map_or(target, |l| Mode {
+                width: l.size.width,
+                height: l.size.height,
+                hz: 60,
+            });
             let changed = topology::apply_mode(target);
             let unregistered = settings.width != 0
                 && !configured.as_ref().is_some_and(|base| {
@@ -404,21 +419,38 @@ fn run() {
             && wants.extend
             && physical
             && !plan.isolated
-            && let Some(layout) = layout
+            && let (Some(layout), Some(attempt)) = (layout, attempt)
             && let Some(f) = &facts
             && f.extended
         {
             let wrong_size = f.virtual_mode.is_some_and(|(width, height, _)| {
-                (width, height) != (layout.size.width, layout.size.height)
+                (width, height) != (attempt.size.width, attempt.size.height)
             });
-            if (placement_pending || wrong_size) && extension_is_current(layout) {
-                match topology::position_extension(layout) {
-                    Ok(()) => {
+            if (placement_pending || wrong_size || Some(attempt) != effective_layout)
+                && extension_is_current(layout)
+            {
+                let result = topology::position_extension(attempt)
+                    .map(|()| attempt)
+                    .or_else(|e| {
+                        if extension_wait >= DRIVER_MODE_AFTER
+                            && let Some(current) = topology::current_extension()
+                        {
+                            info!(
+                                ?current,
+                                "keeping the independent screen after placement failed: {e:#}"
+                            );
+                            Ok(current)
+                        } else {
+                            Err(e)
+                        }
+                    });
+                match result {
+                    Ok(actual) => {
                         // 上一次的 DPI 和尺寸读数可能来自旧模式。
-                        if wrong_size {
+                        if wrong_size || Some(actual) != effective_layout {
                             mode_set = false;
                         }
-                        HUB.wants.lock().unwrap().placed(layout);
+                        HUB.wants.lock().unwrap().placed_windows(layout, actual);
                     }
                     Err(e) => warn!("can't configure the extended display: {e:#}"),
                 }
@@ -516,13 +548,17 @@ fn run() {
             Step::Backoff => {}
             Step::Extend => {
                 // Windows 可能记着“复制”或“断开此显示器”，不能只看驱动是否已启用
-                match topology::extend(layout.unwrap_or(ExtensionLayout {
-                    size: ExtensionResolution {
-                        width: target.width,
-                        height: target.height,
-                    },
-                    position: Default::default(),
-                })) {
+                let automatic = attempt.is_some() && extension_wait >= DRIVER_MODE_AFTER;
+                match topology::extend(
+                    attempt.unwrap_or(ExtensionLayout {
+                        size: ExtensionResolution {
+                            width: target.width,
+                            height: target.height,
+                        },
+                        position: Default::default(),
+                    }),
+                    automatic,
+                ) {
                     Ok(()) => {
                         mode_set = false;
                         bump();
@@ -624,6 +660,41 @@ fn run() {
     super::publish(&w);
     HUB.wake.notify_all();
     info!("virtual display manager stopped");
+}
+
+/// 先等热插拔和首选模式稳定，再试驱动中登记的同方向常用尺寸。
+/// 如果 Windows 仍拒绝切换，优先保留已经独立的桌面。这里仅生成候选，
+/// position_extension 还要重新识别源和位置，采集端也要按实际尺寸重新匹配。
+fn extension_attempt(
+    layout: ExtensionLayout,
+    elapsed: Duration,
+    facts: Option<&super::plan::Facts>,
+) -> ExtensionLayout {
+    let actual = facts
+        .filter(|f| f.extended && f.physical_active)
+        .and_then(|f| f.virtual_mode)
+        .map(|(width, height, _)| ExtensionResolution { width, height })
+        .filter(|size| size.valid());
+    if elapsed < COMPATIBLE_MODE_AFTER || actual == Some(layout.size) {
+        return layout;
+    }
+    let size = if elapsed >= DRIVER_MODE_AFTER {
+        actual.unwrap_or(ExtensionResolution {
+            width: 1920,
+            height: 1080,
+        })
+    } else if layout.size.width < layout.size.height {
+        ExtensionResolution {
+            width: 1080,
+            height: 1920,
+        }
+    } else {
+        ExtensionResolution {
+            width: 1920,
+            height: 1080,
+        }
+    };
+    ExtensionLayout { size, ..layout }
 }
 
 fn may_rebuild(settings: Settings) -> bool {
@@ -780,6 +851,58 @@ pub(super) fn recover() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_tries_phone_then_portrait_then_verified_desktop() {
+        let request = ExtensionLayout {
+            size: ExtensionResolution {
+                width: 1260,
+                height: 2800,
+            },
+            position: super::super::ExtensionPosition::Left,
+        };
+        let facts = super::super::plan::Facts {
+            physical_active: true,
+            extended: true,
+            virtual_mode: Some((1600, 900, 100)),
+            ..Default::default()
+        };
+        let attempt =
+            |seconds, f| extension_attempt(request, Duration::from_secs(seconds), Some(f));
+        assert_eq!(attempt(2, &facts), request);
+        let portrait = attempt(3, &facts);
+        assert_eq!(
+            portrait.size,
+            ExtensionResolution {
+                width: 1080,
+                height: 1920
+            }
+        );
+        assert_eq!(portrait.position, request.position);
+        assert_eq!(
+            attempt(6, &facts).size,
+            ExtensionResolution {
+                width: 1600,
+                height: 900
+            }
+        );
+        let mirrored = super::super::plan::Facts {
+            extended: false,
+            ..facts.clone()
+        };
+        assert_eq!(
+            attempt(6, &mirrored).size,
+            ExtensionResolution {
+                width: 1920,
+                height: 1080
+            }
+        );
+        let exact = super::super::plan::Facts {
+            virtual_mode: Some((1260, 2800, 150)),
+            ..facts.clone()
+        };
+        assert_eq!(attempt(8, &exact), request);
+    }
 
     #[test]
     fn only_restart_for_unsupported_layouts_outside_isolation() {

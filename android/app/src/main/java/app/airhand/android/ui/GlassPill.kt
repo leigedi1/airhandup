@@ -1,6 +1,10 @@
 package app.airhand.android.ui
 
+import android.graphics.BlendMode
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -26,6 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
@@ -46,12 +51,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.airhand.android.R
+import app.airhand.android.data.GlassStyle
 
 // 只记录页面内容。搜索框和导航是同级浮层，不能再录进自己的背景。
 internal class GlassBackdrop(val layer: GraphicsLayer) {
     var origin by mutableStateOf(Offset.Zero)
+    val canRefract = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 }
 
+internal val LocalGlassStyle = staticCompositionLocalOf<MutableState<GlassStyle>> { error("Missing glass style") }
 internal val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 internal val LocalNavigationHeight = compositionLocalOf { 0.dp }
 
@@ -74,6 +82,45 @@ internal fun Modifier.glassSource(): Modifier {
 
 private val PillShape = RoundedCornerShape(50)
 
+// 坐标使用半分辨率采样层的像素。沿胶囊轮廓的法线偏移采样点，
+// 使两端的弧面与上下直边连续。清晰的折射层向内渐隐，中心保留毛玻璃模糊。
+@RequiresApi(33)
+private class GlassLens {
+    private val shader = RuntimeShader("""
+        uniform shader content;
+        uniform float2 center;
+        uniform float radius;
+        uniform float band;
+        uniform float strength;
+
+        half4 main(float2 p) {
+            float2 delta = p - center;
+            float extent = max(center.x - center.y, 0.0);
+            delta.x -= clamp(delta.x, -extent, extent);
+            float distanceToAxis = length(delta);
+            float depth = radius - distanceToAxis;
+            if (depth >= band) return half4(0.0);
+            float2 normal = delta / max(distanceToAxis, 0.001);
+            // Keep both boundaries fixed so a glyph never appears twice across the rim.
+            float t = clamp(depth / band, 0.0, 1.0);
+            float bend = 2.5 * strength * t * (1.0 - t) * (1.0 - t);
+            float edge = 1.0 - smoothstep(0.12, 1.0, t);
+            return content.eval(p - normal * (band * bend)) * half(edge * sqrt(strength));
+        }
+    """.trimIndent())
+
+    fun effect(size: Size, margin: Int, blur: Float, strength: Float): androidx.compose.ui.graphics.RenderEffect {
+        val radius = size.minDimension / 4f
+        shader.setFloatUniform("center", size.width / 4f + margin, size.height / 4f + margin)
+        shader.setFloatUniform("radius", radius)
+        shader.setFloatUniform("band", minOf(radius * .6f, blur))
+        shader.setFloatUniform("strength", strength)
+        val frost = RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
+        val edge = RenderEffect.createRuntimeShaderEffect(shader, "content")
+        return RenderEffect.createBlendModeEffect(frost, edge, BlendMode.SRC_OVER).asComposeRenderEffect()
+    }
+}
+
 @Composable
 internal fun Modifier.glassPill(): Modifier {
     val source = LocalGlassBackdrop.current
@@ -82,7 +129,11 @@ internal fun Modifier.glassPill(): Modifier {
     val colors = MaterialTheme.colorScheme
     val light = colors.surface.luminance() > .5f
     val base = if (light) Color.White else colors.surfaceContainerHigh
-    val opacity = if (source == null) .88f else if (light) .48f else .64f
+    val style = LocalGlassStyle.current
+    // 每个胶囊各自缓存着色器，滚动时只更新采样内容。
+    val lens = if (Build.VERSION.SDK_INT >= 33 && source != null) {
+        remember { runCatching { GlassLens() }.getOrNull() }
+    } else null
     val rim = Brush.verticalGradient(listOf(
         Color.White.copy(alpha = if (light) .94f else .38f),
         Color.White.copy(alpha = if (light) .35f else .09f),
@@ -93,8 +144,10 @@ internal fun Modifier.glassPill(): Modifier {
             ambientColor = Color.Black.copy(.10f), spotColor = Color.Black.copy(.16f))
         .clip(PillShape)
         .drawWithCache {
+            val (transparency, refraction) = style.value
+            val opacity = 1f - transparency / 100f
             val frost = Brush.verticalGradient(listOf(
-                base.copy(alpha = opacity + .10f), base.copy(alpha = opacity),
+                base.copy(alpha = opacity + .4f * opacity * (1f - opacity)), base.copy(alpha = opacity),
             ))
             // 只模糊胶囊区域，按半分辨率采样。文字和图标由后续的内容层绘制。
             // 边缘也采样相邻内容，避免文字滑过边界时被拉成色带。
@@ -106,10 +159,16 @@ internal fun Modifier.glassPill(): Modifier {
             )
             if (sample != null) {
                 sample.clip = true
-                sample.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                sample.renderEffect = if (Build.VERSION.SDK_INT >= 33 && lens != null &&
+                    refraction > 0 && transparency > 0 && size.minDimension > 0f
+                ) {
+                    lens.effect(size, margin, radius, refraction / 100f)
+                } else {
+                    BlurEffect(radius, radius, TileMode.Clamp)
+                }
             }
             onDrawBehind {
-                if (sample != null && source != null) {
+                if (sample != null && source != null && transparency > 0) {
                     val offset = source.origin - origin
                     val inset = margin * 2f
                     sample.record(size = sampleSize) {
