@@ -1958,6 +1958,7 @@
   position: absolute;
   top: 10px;
   right: 12px;
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -1966,6 +1967,9 @@
 
 .uu-cc-menu {
   width: 224px;
+  min-width: 0;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1982,6 +1986,7 @@
   align-items: center;
   gap: 10px;
   height: 34px;
+  flex-shrink: 0;
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
@@ -2032,6 +2037,7 @@
 
 .uu-cc-submenu {
   width: 264px;
+  min-width: 0;
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   background: var(--surface);
@@ -2040,8 +2046,27 @@
   box-shadow: var(--shadow);
   padding: 8px;
 }
-.uu-cc-submenu.wide {
+.uu-cc-submenu.wide,
+.uu-cc-submenu:has(> .uu-cc-display) {
   width: 328px;
+}
+.uu-cc-display .virtual-panel {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.uu-cc-display .virtual-size > div,
+.uu-cc-display .virtual-actions > button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+.uu-cc-display .uu-cc-sub-item {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .uu-cc-submenu .quality-panel.inline {
   position: static;

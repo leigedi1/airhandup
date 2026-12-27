@@ -650,6 +650,65 @@ fn use_driver_mode(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
+/// 同一显卡上的间接显示器有时只报告正在复制主屏的路径。保持本机路径不变，
+/// 只给被复制的 Airhand 输出试用空闲源。每个候选都必须先通过系统验证。
+fn split_clone(
+    cfg: &Config,
+    displays: &mut Displays,
+    layout: ExtensionLayout,
+    automatic: bool,
+    validate: impl Fn(&Config) -> bool,
+) -> Option<Config> {
+    let mut virtuals = cfg
+        .paths
+        .iter()
+        .filter(|p| active(p) && displays.is_virtual(p));
+    let mut vd = *virtuals.next()?;
+    if virtuals.next().is_some() || !vd.targetInfo.targetAvailable.as_bool() {
+        return None;
+    }
+    let mut base = Config {
+        paths: cfg
+            .paths
+            .iter()
+            .filter(|p| active(p) && !displays.is_virtual(p))
+            .copied()
+            .collect(),
+        modes: cfg.modes.clone(),
+    };
+    if !base.paths.iter().any(|p| source(p) == source(&vd)) {
+        return None;
+    }
+    vd.flags &= !DISPLAYCONFIG_PATH_ACTIVE;
+    let adapter = source(&vd).0;
+    let mut ids: Vec<_> = cfg
+        .paths
+        .iter()
+        .map(source)
+        .filter(|&(a, id)| a == adapter && id != u32::MAX)
+        .map(|(_, id)| id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        vd.sourceInfo.id = id;
+        if base.paths.iter().any(|p| source(p) == source(&vd)) {
+            continue;
+        }
+        base.paths.push(vd);
+        let result = extended_config(&base, displays, layout);
+        base.paths.pop();
+        let Ok(mut candidate) = result else { continue };
+        if automatic && use_driver_mode(&mut candidate).is_err() {
+            continue;
+        }
+        if validate(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub(super) fn extend(layout: ExtensionLayout, automatic: bool) -> Result<()> {
     let cfg = query(QDC_ALL_PATHS)?;
     let mut displays = Displays::new();
@@ -664,10 +723,22 @@ pub(super) fn extend(layout: ExtensionLayout, automatic: bool) -> Result<()> {
             <= 1,
         "multiple active virtual displays"
     );
-    let mut c = extended_config(&cfg, &mut displays, layout)?;
-    if automatic {
-        use_driver_mode(&mut c)?;
-    }
+    let c = match extended_config(&cfg, &mut displays, layout) {
+        Ok(mut c) => {
+            if automatic {
+                use_driver_mode(&mut c)?;
+            }
+            c
+        }
+        Err(original) => split_clone(&cfg, &mut displays, layout, automatic, |candidate| unsafe {
+            SetDisplayConfig(
+                Some(&candidate.paths),
+                Some(&candidate.modes),
+                SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+            ) == 0
+        })
+        .ok_or(original)?,
+    };
     ensure!(
         same_layout(&cfg, &query(QDC_ONLY_ACTIVE_PATHS)?),
         "display topology changed before extending"
@@ -1309,7 +1380,26 @@ mod tests {
             next.modes[idx].Anonymous.sourceMode.position = POINTL { x, y: -50 };
             assert!(existing_extension(&next, &mut displays).is_none());
         }
+        // 实机：虚拟目标只报告与本机共享的源，备用源仅出现在本机目标的非活动路径里。
         cfg.paths.pop();
+        assert!(split_clone(&cfg, &mut displays, layout, false, |_| true).is_none());
+        cfg.paths.push(path(2, 1, false));
+        cfg.paths.push(path(3, 1, false));
+        assert!(split_clone(&cfg, &mut displays, layout, false, |_| false).is_none());
+        for automatic in [false, true] {
+            let split = split_clone(&cfg, &mut displays, layout, automatic, |candidate| {
+                source(&candidate.paths[2]) == (0, 3)
+            })
+            .unwrap();
+            assert_eq!(split.paths.len(), 3);
+            for (p, previous) in split.paths[..2].iter().zip(&cfg.paths[..2]) {
+                assert_eq!(source(p), source(previous));
+                assert_eq!(target(p), target(previous));
+            }
+            assert_eq!(target(&split.paths[2]), (0, 3));
+            assert_eq!(source_mode(&split, &split.paths[2]).is_none(), automatic);
+        }
+        cfg.paths.truncate(3);
         assert!(
             extended_config(&cfg, &mut displays, layout).is_err(),
             "don't steal a local source"
@@ -1346,7 +1436,16 @@ mod tests {
     #[ignore]
     fn list_displays() {
         println!("{}", describe());
-        let f = super::facts(false).unwrap();
+        let f = super::facts(super::super::device::enabled().unwrap_or_default()).unwrap();
+        println!(
+            "independent: {:?}, name: {:?}",
+            current_extension(),
+            extended_name()
+        );
+        println!(
+            "capture outputs: {:?}",
+            crate::host::capture::try_displays()
+        );
         println!("{f:#?}");
         println!("primary: {:?}", super::primary_mode());
     }
