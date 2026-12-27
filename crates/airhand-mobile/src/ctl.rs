@@ -395,6 +395,23 @@ mod tests {
                 ..
             }
         ));
+        cmd["action"] = json!({"scheduleShutdown": 30});
+        assert!(matches!(
+            serde_json::from_value::<Cmd>(cmd.clone()).unwrap(),
+            Cmd::DeviceAction { action: DeviceAction::ScheduleShutdown(delay), .. } if delay.get() == 30
+        ));
+        for minutes in [-1, 0, 1441, 65536] {
+            cmd["action"] = json!({"scheduleShutdown": minutes});
+            assert!(serde_json::from_value::<Cmd>(cmd.clone()).is_err());
+        }
+        cmd["action"] = json!("cancelShutdown");
+        assert!(matches!(
+            serde_json::from_value::<Cmd>(cmd.clone()).unwrap(),
+            Cmd::DeviceAction {
+                action: DeviceAction::CancelShutdown,
+                ..
+            }
+        ));
         cmd["action"] = json!("unknown");
         assert!(serde_json::from_value::<Cmd>(cmd.clone()).is_err());
         cmd["action"] = json!("shutdown");

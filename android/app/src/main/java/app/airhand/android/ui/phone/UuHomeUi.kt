@@ -61,10 +61,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.airhand.android.controller.DeviceAction
 import app.airhand.android.controller.RemoteSession.Mode
 import app.airhand.android.core.Code
 import app.airhand.android.core.OsKind
@@ -213,6 +215,8 @@ internal fun UuDeviceDetailScreen(
     waiting: Boolean,
     error: String?,
     onBack: () -> Unit,
+    actionPending: Boolean,
+    onAction: (DeviceAction) -> Unit,
     onConnect: (Mode?) -> Unit,
     onCancel: () -> Unit,
     onAutoPrivacy: (Boolean) -> Unit,
@@ -228,7 +232,61 @@ internal fun UuDeviceDetailScreen(
     val isComputer = os != OsKind.ANDROID && os != OsKind.IOS
     val cfg = LocalConfiguration.current
     val isTablet = cfg.screenWidthDp >= 600
-    var menuOpen by remember { mutableStateOf(false) }
+    // 两个“更多”入口共用菜单，弹出位置跟随点击的按钮。
+    @Composable
+    fun MoreMenu(button: @Composable (open: () -> Unit) -> Unit) {
+        var menuOpen by remember(device.id) { mutableStateOf(false) }
+        Box {
+            button { menuOpen = true }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("重命名") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                    onClick = { menuOpen = false; onRename() },
+                )
+                DropdownMenuItem(
+                    text = { Text("复制控制码 (${Code.format(device.code)})") },
+                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
+                    onClick = { menuOpen = false; onCopy() },
+                )
+                if (os == OsKind.WINDOWS || os == OsKind.MAC) {
+                    DropdownMenuItem(
+                        text = { Text("自动防窥") },
+                        trailingIcon = { Checkbox(device.autoPrivacy, null) },
+                        onClick = { onAutoPrivacy(!device.autoPrivacy) },
+                    )
+                }
+                if (isComputer) {
+                    DropdownMenuItem(
+                        text = { Text("自动被控静音") },
+                        trailingIcon = { Checkbox(device.autoHostMute, null) },
+                        onClick = { onAutoHostMute(!device.autoHostMute) },
+                    )
+                }
+                val power = DeviceAction.powerForHost(os)
+                if (power.isNotEmpty()) {
+                    HorizontalDivider()
+                    for (action in power) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(action.label)) },
+                            leadingIcon = { Icon(action.icon, null) },
+                            enabled = online != false && !connecting && !waiting && !actionPending,
+                            onClick = {
+                                menuOpen = false
+                                onAction(action)
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("删除设备", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { menuOpen = false; onDelete() },
+                )
+            }
+        }
+    }
 
     Box(
         Modifier.fillMaxSize(),
@@ -281,41 +339,9 @@ internal fun UuDeviceDetailScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
+            MoreMenu { open ->
+                IconButton(onClick = open) {
                     Icon(Icons.Outlined.MoreVert, contentDescription = "更多")
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("重命名") },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                        onClick = { menuOpen = false; onRename() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("复制控制码 (${Code.format(device.code)})") },
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
-                        onClick = { menuOpen = false; onCopy() },
-                    )
-                    if (os == OsKind.WINDOWS || os == OsKind.MAC) {
-                        DropdownMenuItem(
-                            text = { Text("自动防窥") },
-                            trailingIcon = { Checkbox(device.autoPrivacy, null) },
-                            onClick = { onAutoPrivacy(!device.autoPrivacy) },
-                        )
-                    }
-                    if (isComputer) {
-                        DropdownMenuItem(
-                            text = { Text("自动被控静音") },
-                            trailingIcon = { Checkbox(device.autoHostMute, null) },
-                            onClick = { onAutoHostMute(!device.autoHostMute) },
-                        )
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("删除设备", color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
                 }
             }
         }
@@ -406,14 +432,16 @@ internal fun UuDeviceDetailScreen(
                     if (os == OsKind.WINDOWS || os == OsKind.MAC) {
                         UuQuickAction(Icons.Outlined.Computer, "扩展屏") { onConnect(Mode.EXTENSION) }
                     }
-                    UuQuickAction(Icons.Outlined.Apps, "更多") { menuOpen = true }
+                    MoreMenu { open ->
+                        UuQuickAction(Icons.Outlined.Apps, "更多", pending = actionPending, onClick = open)
+                    }
                 }
             }
         }
 
         if (os == OsKind.WINDOWS) {
             key(device.id, device.hostKey) {
-                QuickLaunch(device, connecting || waiting) { onConnect(Mode.CONTROL) }
+                QuickLaunch(device, connecting || waiting || actionPending) { onConnect(Mode.CONTROL) }
             }
         }
 
@@ -454,6 +482,7 @@ internal fun UuDeviceDetailScreen(
 private fun UuQuickAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    pending: Boolean = false,
     onClick: () -> Unit,
 ) {
     Column(
@@ -464,7 +493,11 @@ private fun UuQuickAction(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+        if (pending) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+        }
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
     }
 }

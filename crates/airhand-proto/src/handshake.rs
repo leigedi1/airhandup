@@ -287,20 +287,78 @@ impl ExtensionResolution {
     }
 }
 
-/// 一次只允许一个明确的设备操作，不接受命令行或额外参数。不认识的操作必须拒绝。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, serde::Deserialize)]
-#[cbor(index_only)]
+/// 一次只允许一个明确的设备操作。定时只传分钟数，不能传入命令行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeviceAction {
-    #[n(0)]
     LockScreen,
-    #[n(1)]
     Restart,
-    #[n(2)]
     Shutdown,
     /// 在 Android 上显示系统电源菜单，不等于关机。
-    #[n(3)]
     PowerMenu,
+    ScheduleShutdown(ShutdownMinutes),
+    CancelShutdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "u16")]
+pub struct ShutdownMinutes(u16);
+
+impl ShutdownMinutes {
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for ShutdownMinutes {
+    type Error = &'static str;
+
+    fn try_from(minutes: u16) -> Result<Self, Self::Error> {
+        match minutes {
+            1..=1440 => Ok(Self(minutes)),
+            _ => Err("shutdown delay must be 1 to 1440 minutes"),
+        }
+    }
+}
+
+// 保留原来四种操作的整数编码。定时用独立的 [4, 分钟数]，旧版会拒绝整个请求。
+impl<C> Encode<C> for DeviceAction {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        match self {
+            Self::LockScreen => e.u8(0)?,
+            Self::Restart => e.u8(1)?,
+            Self::Shutdown => e.u8(2)?,
+            Self::PowerMenu => e.u8(3)?,
+            Self::ScheduleShutdown(delay) => e.array(2)?.u8(4)?.u16(delay.get())?,
+            Self::CancelShutdown => e.u8(5)?,
+        };
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for DeviceAction {
+    fn decode(d: &mut minicbor::Decoder<'b>, _: &mut C) -> Result<Self, minicbor::decode::Error> {
+        use minicbor::decode::Error;
+        if d.datatype()? == minicbor::data::Type::Array {
+            if d.array()? != Some(2) || d.u8()? != 4 {
+                return Err(Error::message("invalid scheduled action"));
+            }
+            let delay = ShutdownMinutes::try_from(d.u16()?).map_err(Error::message)?;
+            return Ok(Self::ScheduleShutdown(delay));
+        }
+        match d.u8()? {
+            0 => Ok(Self::LockScreen),
+            1 => Ok(Self::Restart),
+            2 => Ok(Self::Shutdown),
+            3 => Ok(Self::PowerMenu),
+            5 => Ok(Self::CancelShutdown),
+            _ => Err(Error::message("unknown device action")),
+        }
+    }
 }
 
 /// 第 7 项原来是终端开关。保留桌面（省略）、终端（true）的编码，应用和仅观看用整数，扩展屏用 [4, 宽, 高]，设备操作用 [5, 操作]：

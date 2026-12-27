@@ -67,7 +67,7 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     val pendingActions = _pendingActions.asStateFlow()
 
     /** 与桌面和终端会话互不影响。即使页面重建，同一设备也只能有一个操作在途。 */
-    suspend fun deviceAction(device: SavedDevice, action: DeviceAction): Problem? {
+    suspend fun deviceAction(device: SavedDevice, action: DeviceAction, minutes: Int? = null): Problem? {
         if (!device.server.equals(address, ignoreCase = true)) return Problem("notConnected")
         if (device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
         val h = synchronized(lock) {
@@ -79,7 +79,7 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         }
         return try {
             withContext(Dispatchers.IO) {
-                val cmd = Commands.deviceAction(device, action)
+                val cmd = Commands.deviceAction(device, action, minutes)
                 val reply = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }.getOrNull()
                 DeviceAction.problem(reply)
             }

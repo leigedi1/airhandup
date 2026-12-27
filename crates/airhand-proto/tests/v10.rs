@@ -103,6 +103,7 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Desktop,
             route: None,
             extension_position: None,
+            takeover_account: None,
         },
         "8601625043615785181e190fa0190438f500f580",
     );
@@ -119,6 +120,7 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Terminal,
             route: None,
             extension_position: None,
+            takeover_account: None,
         },
         "8801625043615785181e190fa0190438f500f480f4f5",
     );
@@ -134,6 +136,7 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Application,
             route: None,
             extension_position: None,
+            takeover_account: None,
         },
         "8801625043615785181e190fa0190438f500f480f402",
     );
@@ -149,6 +152,7 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::ViewOnly,
             route: None,
             extension_position: None,
+            takeover_account: None,
         },
         "8801625043615785181e190fa0190438f500f580f403",
     );
@@ -169,6 +173,7 @@ fn signal_and_handshake_layout() {
             mode,
             route: None,
             extension_position: Some(ExtensionPosition::Left),
+            takeover_account: None,
         },
         "8a01625043615785181e190fa0190438f500f580f48304190438190780f601",
     );
@@ -179,6 +184,23 @@ fn signal_and_handshake_layout() {
     golden(SessionMode::DeviceAction(DeviceAction::Restart), "820501");
     golden(SessionMode::DeviceAction(DeviceAction::Shutdown), "820502");
     golden(SessionMode::DeviceAction(DeviceAction::PowerMenu), "820503");
+    golden(
+        SessionMode::DeviceAction(DeviceAction::ScheduleShutdown(30.try_into().unwrap())),
+        "82058204181e",
+    );
+    golden(
+        SessionMode::DeviceAction(DeviceAction::CancelShutdown),
+        "820505",
+    );
+    for invalid in [
+        &[0x82, 5, 0x82, 4, 0][..],
+        &[0x82, 5, 0x82, 4, 0x19, 5, 0xa1], // 1441 分钟
+        &[0x82, 5, 0x82, 2, 1],             // 不允许给立即关机附带参数
+        &[0x82, 5, 0x81, 4],
+        &[0x82, 5, 0x83, 4, 1, 2],
+    ] {
+        assert!(framing::decode_known::<SessionMode>(invalid).is_err());
+    }
     assert!(framing::decode_known::<SessionMode>(&[0x82, 5, 4]).is_err());
     assert!(framing::decode_known::<SessionMode>(&[0x83, 5, 0, 1]).is_err());
     // 防窥模式：开着才写，数组多一项
@@ -194,6 +216,7 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Desktop,
             route: None,
             extension_position: None,
+            takeover_account: None,
         },
         "8701625043615785181e190fa0190438f500f580f5",
     );
@@ -364,6 +387,14 @@ fn session_messages_layout() {
     golden(
         HostMsg::DeviceAction(DeviceActionStatus::Accepted),
         "82158100",
+    );
+    golden(
+        HostMsg::DeviceAction(DeviceActionStatus::PairingRequired),
+        "82158103",
+    );
+    golden(
+        HostMsg::DeviceAction(DeviceActionStatus::NoTimer),
+        "82158104",
     );
     golden(HostMsg::MediaPath { direct: true }, "821481f5");
     golden(

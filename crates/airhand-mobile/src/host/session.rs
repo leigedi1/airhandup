@@ -56,7 +56,10 @@ fn device_action(shared: &Shared, action: DeviceAction) -> DeviceActionStatus {
     let action = match action {
         DeviceAction::LockScreen => SystemAction::LockScreen,
         DeviceAction::PowerMenu => SystemAction::PowerMenu,
-        DeviceAction::Restart | DeviceAction::Shutdown => return DeviceActionStatus::Unavailable,
+        DeviceAction::Restart
+        | DeviceAction::Shutdown
+        | DeviceAction::ScheduleShutdown(_)
+        | DeviceAction::CancelShutdown => return DeviceActionStatus::Unavailable,
     };
     let info = shared.info.lock().unwrap();
     if *shared.view_only.borrow()
@@ -367,6 +370,8 @@ mod tests {
         for action in [
             DeviceAction::Restart,
             DeviceAction::Shutdown,
+            DeviceAction::ScheduleShutdown(30.try_into().unwrap()),
+            DeviceAction::CancelShutdown,
             DeviceAction::PowerMenu,
         ] {
             assert_eq!(device_action(sh, action), DeviceActionStatus::Unavailable);
@@ -497,6 +502,8 @@ mod tests {
                 view: Vec::new(),
                 privacy: false,
                 mode: airhand_proto::handshake::SessionMode::ViewOnly,
+                takeover_account: None,
+                kick_others: false,
                 extension_position: None,
             },
         ));

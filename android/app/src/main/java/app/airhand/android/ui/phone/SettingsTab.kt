@@ -3,6 +3,7 @@ package app.airhand.android.ui.phone
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import app.airhand.android.ui.GlassTabRow
 import app.airhand.android.ui.LocalNavigationHeight
 import app.airhand.android.ui.glassPill
 import app.airhand.android.ui.glassSource
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Close
@@ -45,8 +45,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -541,7 +539,7 @@ internal fun SettingsTab(
     val navigationHeight = LocalNavigationHeight.current
     val showTabs = query.isBlank() && !WindowInsets.isImeVisible
     var searchHeight by remember { mutableStateOf(72.dp) }
-    var tabsHeight by remember { mutableStateOf(54.dp) }
+    var tabsHeight by remember { mutableStateOf(56.dp) }
     val listPadding = PaddingValues(
         top = searchHeight,
         bottom = navigationHeight + (if (showTabs) tabsHeight else 0.dp) + 14.dp,
@@ -845,28 +843,14 @@ private fun SettingsList(
 
 @Composable
 private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        SettingsCategory.entries.forEach { page ->
-            val selected = category == page
-            Box(
-                Modifier.weight(1f).glassPill(selected)
-                    .selectable(selected, role = Role.Tab, onClick = { onCategory(page) })
-                    .heightIn(min = 48.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    stringResource(page.label),
-                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+    val pages = SettingsCategory.entries
+    Box(Modifier.padding(horizontal = 16.dp)) {
+        GlassTabRow(
+            labels = pages.map { it.label },
+            selectedIndex = category.ordinal,
+            onSelect = { onCategory(pages[it]) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

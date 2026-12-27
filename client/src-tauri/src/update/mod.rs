@@ -1011,7 +1011,7 @@ mod tests {
         let current = Version::parse("1.2.2").unwrap();
         let name = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
         let base = format!("https://github.com/{REPO}/releases");
-        let api = format!("{proxy}https://api.github.com/repos/{REPO}/releases");
+        let api = format!("{proxy}https://api.github.com/repos/{REPO}/releases?per_page=30");
         let manifest = format!("{proxy}{base}/download/v1.2.3/Airhand-update.json");
         let download = format!("{proxy}{base}/download/v1.2.3/{name}");
         let hint = serde_json::json!({
@@ -1021,13 +1021,20 @@ mod tests {
                 "size": 999, "digest": format!("sha256:{}", "aa".repeat(32)),
             }]
         });
+        // 最新一条只有手机安装包，桌面端仍要能发现上一条发布。
+        let mobile = serde_json::json!({
+            "tag_name": "v1.2.4",
+            "assets": [{
+                "name": "Airhandup_1.2.4_android.apk",
+                "browser_download_url": format!("{base}/download/v1.2.4/Airhandup_1.2.4_android.apk"),
+            }]
+        });
         let (tx, rx) = mpsc::channel();
         let agent = ureq::Agent::config_builder()
             .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
                 tx.send(req.uri().to_string()).unwrap();
                 let body = match req.uri().path() {
-                    p if p.ends_with("/latest") => hint.to_string(),
-                    p if p.ends_with("/releases") => format!("[{hint}]"),
+                    p if p.ends_with("/releases") => format!("[{mobile},{hint}]"),
                     p if p.ends_with("/Airhand-update.json") => FIXTURE.to_owned(),
                     p if p.ends_with(ASSET_SUFFIX) => "abc".to_owned(),
                     p => panic!("unexpected request: {p}"),
@@ -1036,10 +1043,7 @@ mod tests {
             })
             .build()
             .new_agent();
-        for (channel, query) in [
-            (Channel::Stable, "/latest"),
-            (Channel::Prerelease, "?per_page=30"),
-        ] {
+        for channel in [Channel::Stable, Channel::Prerelease] {
             let r = install::check(&agent, REPO, channel, &current, proxy, Some(key))
                 .unwrap()
                 .unwrap();
@@ -1052,7 +1056,7 @@ mod tests {
             std::fs::remove_dir_all(file.path.parent().unwrap()).unwrap();
             assert_eq!(
                 rx.try_iter().collect::<Vec<_>>(),
-                [format!("{api}{query}"), manifest.clone(), download.clone()]
+                [api.clone(), manifest.clone(), download.clone()]
             );
         }
         // 没有公钥不能请求加速源；错误公钥无论直连还是加速都不回退到 API 里的摘要。

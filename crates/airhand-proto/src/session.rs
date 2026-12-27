@@ -477,6 +477,8 @@ open_enum! {
         Accepted = 0 => "accepted",
         Unavailable = 1 => "unavailable",
         Failed = 2 => "failed",
+        PairingRequired = 3 => "pairingRequired",
+        NoTimer = 4 => "noTimer",
     }
 }
 

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -73,6 +74,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
+/** 主窗口和菜单都延伸到短边，按控件的实际位置避开摄像头。 */
+internal fun Window.configureSessionEdges() {
+    WindowCompat.setDecorFitsSystemWindows(this, false)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        attributes = attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+    WindowInsetsControllerCompat(this, decorView).apply {
+        hide(WindowInsetsCompat.Type.systemBars())
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+}
+
 /** 由本机决定方向时给 Android 的请求；null 表示跟随对方画面。 */
 internal fun localOrientationRequest(autoRotate: Boolean, display: RemoteSession.VirtualDisplay?): Int? = when {
     autoRotate -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -126,14 +141,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         val tv = s.mode == RemoteSession.Mode.TV || AirhandApp.isTv(this)
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        window.configureSessionEdges()
         view = RemoteView(this, this).apply {
             interactive = !tv && !s.viewOnly
         }

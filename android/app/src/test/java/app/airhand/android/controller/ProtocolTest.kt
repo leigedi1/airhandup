@@ -187,9 +187,35 @@ class ProtocolTest {
     }
 
     @Test
+    fun detailPowerActionsRequireAComputerAndValidDelay() {
+        for (os in listOf(OsKind.WINDOWS, OsKind.MAC, OsKind.LINUX)) {
+            assertEquals(
+                listOf(DeviceAction.SHUTDOWN, DeviceAction.RESTART, DeviceAction.SCHEDULE_SHUTDOWN),
+                DeviceAction.powerForHost(os),
+            )
+        }
+        for (os in listOf(OsKind.ANDROID, OsKind.IOS, OsKind.UNKNOWN)) {
+            assertTrue(DeviceAction.powerForHost(os).isEmpty())
+        }
+        val device = SavedDevice("123456", hostKey = "ab".repeat(32))
+        for (minutes in listOf(1, 30, 1440)) {
+            val cmd = Commands.deviceAction(device, DeviceAction.SCHEDULE_SHUTDOWN, minutes)
+            assertEquals(minutes, cmd.getJSONObject("action").getInt("scheduleShutdown"))
+            assertEquals(device.hostKey, cmd.getString("hostKey"))
+        }
+        for (invalid in listOf(null, -1, 0, 1441, Int.MAX_VALUE)) {
+            assertTrue(runCatching { Commands.deviceAction(device, DeviceAction.SCHEDULE_SHUTDOWN, invalid) }.isFailure)
+        }
+        assertTrue(runCatching { Commands.deviceAction(device, DeviceAction.SHUTDOWN, 5) }.isFailure)
+        assertEquals("cancelShutdown", Commands.deviceAction(device, DeviceAction.CANCEL_SHUTDOWN).getString("action"))
+    }
+
+    @Test
     fun deviceActionsNeedExplicitAcknowledgement() {
         fun reply(status: String) = DeviceAction.problem(JSONObject().put("ok", status))
         assertNull(reply("accepted"))
+        assertEquals("pairingRequired", reply("pairingRequired")?.kind)
+        assertEquals("noShutdownTimer", reply("noTimer")?.kind)
         assertEquals("deviceActionUnavailable", reply("unavailable")?.kind)
         assertEquals("deviceActionFailed", reply("failed")?.kind)
         assertEquals("deviceActionUnknown", reply("somethingNew")?.kind)

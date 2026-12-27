@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
@@ -147,13 +148,28 @@ import app.airhand.android.ui.terminal.TerminalActivity
 import app.airhand.android.ui.theme.Brand
 import kotlinx.coroutines.launch
 
-private data class PairingPrompt(val code: String, val problem: Problem, val mode: Mode?, val extension: ExtensionResolution? = null)
+private data class PairingPrompt(
+    val code: String,
+    val problem: Problem,
+    val mode: Mode?,
+    val extension: ExtensionResolution? = null,
+    val forPower: Boolean = false,
+)
 
-private val DeviceAction.label get() = when (this) {
+internal val DeviceAction.label get() = when (this) {
     DeviceAction.LOCK_SCREEN -> R.string.action_lock_screen
     DeviceAction.RESTART -> R.string.action_restart
     DeviceAction.SHUTDOWN -> R.string.action_shutdown
     DeviceAction.POWER_MENU -> R.string.action_power_menu
+    DeviceAction.SCHEDULE_SHUTDOWN -> R.string.action_schedule_shutdown
+    DeviceAction.CANCEL_SHUTDOWN -> R.string.action_cancel_shutdown
+}
+
+internal val DeviceAction.icon get() = when (this) {
+    DeviceAction.LOCK_SCREEN -> Icons.Outlined.Lock
+    DeviceAction.RESTART -> Icons.Outlined.RestartAlt
+    DeviceAction.SHUTDOWN, DeviceAction.POWER_MENU -> Icons.Outlined.PowerSettingsNew
+    DeviceAction.SCHEDULE_SHUTDOWN, DeviceAction.CANCEL_SHUTDOWN -> Icons.Outlined.Schedule
 }
 
 private val DeviceAction.destructive get() = this == DeviceAction.RESTART || this == DeviceAction.SHUTDOWN
@@ -239,7 +255,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var offlineExpanded by rememberSaveable { mutableStateOf(true) }
     val accountState by app.account.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
-    var confirming by remember { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
+    var confirming by remember(client) { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
     // 配对重试沿用原会话的连接方式（null 是终端），不用可能已改变的首页选项。
     var askUser by remember(client) { mutableStateOf<PairingPrompt?>(null) }
     var extensionDeviceId by rememberSaveable(address) { mutableStateOf<String?>(null) }
@@ -454,6 +470,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             waiting = waitingCode == detailDevice.code || detailDevice.code in waitingTerminals,
             error = if (errorCode == detailDevice.code) visibleError else null,
             onBack = { selectedDeviceId = null },
+            actionPending = detailDevice.code in pendingActions,
+            onAction = { confirming = detailDevice to it },
             onConnect = { mode -> openDevice(detailDevice, mode) },
             onCancel = { cancel(detailDevice.code) },
             onAutoPrivacy = { app.devices.setAutoPrivacy(detailDevice.id, it) },
@@ -762,44 +780,71 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     confirming?.let { (device, action) ->
         val name = listOf(device.title(), Code.format(device.code)).filter { it.isNotBlank() }.joinToString(" · ")
         val label = stringResource(action.label)
+        fun submitAction(minutes: Int? = null) {
+            if (confirming != (device to action) || app.controller !== client) return
+            confirming = null
+            if (errorCode == device.code) {
+                error = null
+                errorCode = null
+            }
+            scope.launch {
+                val problem = client.deviceAction(device, action, minutes)
+                if (app.controller !== client) return@launch
+                if (problem?.kind == "pairingRequired" && action.isPowerAction) {
+                    // 配对走单独的观看会话，成功后也不能自动重发电源操作。
+                    if (app.session.value == null) {
+                        askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY, forPower = true)
+                    } else {
+                        snackbar.showSnackbar(ctx.getString(R.string.power_pair_busy))
+                    }
+                    return@launch
+                }
+                val result = when {
+                    problem != null -> "$name · " + Messages.problem(ctx, problem)
+                    minutes != null -> ctx.getString(R.string.shutdown_scheduled, name, minutes)
+                    action == DeviceAction.CANCEL_SHUTDOWN -> ctx.getString(R.string.shutdown_cancelled, name)
+                    else -> ctx.getString(R.string.device_action_received, name, label)
+                }
+                snackbar.showSnackbar(result)
+            }
+        }
+
         val message = when (action) {
             DeviceAction.LOCK_SCREEN -> R.string.device_lock_confirm
             DeviceAction.RESTART -> R.string.device_restart_confirm
             DeviceAction.SHUTDOWN -> R.string.device_shutdown_confirm
             DeviceAction.POWER_MENU -> R.string.device_power_menu_confirm
+            DeviceAction.CANCEL_SHUTDOWN -> R.string.shutdown_cancel_confirm
+            DeviceAction.SCHEDULE_SHUTDOWN -> null
         }
-        ConfirmDialog(
-            title = label,
-            text = stringResource(message, name),
-            confirm = label,
-            destructive = action.destructive,
-            onDismiss = { confirming = null },
-            onConfirm = {
-                if (confirming == null) return@ConfirmDialog
-                confirming = null
-                if (errorCode == device.code) {
-                    error = null
-                    errorCode = null
-                }
-                scope.launch {
-                    val problem = client.deviceAction(device, action)
-                    val result = if (problem == null) {
-                        ctx.getString(R.string.device_action_received, name, label)
-                    } else "$name · ${Messages.problem(ctx, problem)}"
-                    snackbar.showSnackbar(result)
-                }
-            },
-        )
+        if (message == null) {
+            ShutdownDialog(
+                name = name,
+                onDismiss = { confirming = null },
+                onSet = { submitAction(it) },
+                onCancelTimer = { confirming = device to DeviceAction.CANCEL_SHUTDOWN },
+            )
+        } else {
+            ConfirmDialog(
+                title = label,
+                text = stringResource(message, name),
+                confirm = label,
+                destructive = action.destructive,
+                onDismiss = { confirming = null },
+                onConfirm = { submitAction() },
+            )
+        }
     }
 
     // 对方要配对码、或者对方的身份变了（用户确认是重装了之后重新配对）：输入对方托盘菜单里的配对码再连
-    askUser?.let { (c, p, mode, extension) ->
-        val hint = stringResource(R.string.pairing_hint)
+    askUser?.let { (c, p, mode, extension, forPower) ->
+        val hint = stringResource(if (forPower) R.string.power_pair_hint else R.string.pairing_hint)
         EditTextDialog(
             title = stringResource(R.string.pairing_title),
             initial = "",
             label = stringResource(R.string.pairing_label),
-            supporting = Messages.problem(ctx, p),
+            supporting = if (forPower) hint else Messages.problem(ctx, p),
+            confirmLabel = stringResource(if (forPower) R.string.power_pair_connect else R.string.save),
             placeholder = "000000",
             keyboardType = KeyboardType.Number,
             validate = { if (it.count(Char::isDigit) == 6) null else hint },
@@ -807,6 +852,10 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             onSave = {
                 askUser = null
                 if (app.controller !== client) return@EditTextDialog
+                if (forPower && app.session.value != null) {
+                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.power_pair_busy)) }
+                    return@EditTextDialog
+                }
                 error = null
                 errorCode = null
                 if (mode == null) {
@@ -1293,12 +1342,7 @@ private fun DeviceRow(
                     val actions = DeviceAction.forHost(os)
                     if (actions.isNotEmpty()) HorizontalDivider()
                     for (action in actions) {
-                        val icon = when (action) {
-                            DeviceAction.LOCK_SCREEN -> Icons.Outlined.Lock
-                            DeviceAction.RESTART -> Icons.Outlined.RestartAlt
-                            DeviceAction.SHUTDOWN, DeviceAction.POWER_MENU -> Icons.Outlined.PowerSettingsNew
-                        }
-                        item(action.label, icon, action.destructive) { onAction(action) }
+                        item(action.label, action.icon, action.destructive) { onAction(action) }
                     }
 
                     HorizontalDivider()

@@ -1,7 +1,5 @@
 package app.airhand.android.ui.session
 
-import app.airhand.android.R
-
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,11 +15,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -67,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -80,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -87,15 +90,24 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import app.airhand.android.R
 import app.airhand.android.AirhandApp
 import app.airhand.android.controller.Input
 import app.airhand.android.controller.RemoteSession
@@ -110,6 +122,8 @@ import kotlin.math.roundToInt
 
 private val UuBlue = Color(0xFF1677FF)
 private val UuBarBg = Color(0x990B0D12)
+private val SideBarWidth = 52.dp
+private val SideBarEdge = 4.dp
 private val UuDrawerBg = Color(0xEC1B1F27)
 private val UuCardBg = Color(0xFF2B303A)
 private val UuTextSub = Color(0xFFB4BDCB)
@@ -143,32 +157,71 @@ internal fun UuPhoneSideBar(
     onShowDesktop: () -> Unit,
     onShowWindows: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp,
 ) {
-    BoxWithConstraints(
-        modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 4.dp),
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val cutout = WindowInsets.displayCutout
+    // 反向横屏时宽高不变，读取当前贴边一侧的 inset 才能及时更新摄像头位置。
+    val endCutout = if (direction == LayoutDirection.Ltr) {
+        cutout.getRight(density, direction)
+    } else {
+        cutout.getLeft(density, direction)
+    }
+    var frame by remember { mutableStateOf(Rect.Zero) }
+    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)
+        .union(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+        .union(WindowInsets(bottom = bottomInset))
+    Box(
+        modifier.windowInsetsPadding(insets).padding(end = SideBarEdge),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        val compact = maxHeight < 224.dp
-        Column(
-            Modifier.width(if (compact) 44.dp else 52.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        BoxWithConstraints(
+            // 固定检测范围，避免图标模式缩窄后反复进入、离开挖孔区域。
+            Modifier.width(SideBarWidth).fillMaxHeight().onGloballyPositioned { frame = it.boundsInWindow() },
+            contentAlignment = Alignment.TopEnd,
         ) {
-            @Composable fun action(icon: ImageVector, label: String, click: () -> Unit) {
-                Column(
-                    Modifier.fillMaxWidth().height(if (compact) 40.dp else 50.dp)
-                        .clip(RoundedCornerShape(14.dp)).background(UuBarBg).clickable(onClick = click),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(icon, if (compact) label else null, tint = Color.White, modifier = Modifier.size(21.dp))
-                    if (!compact) Text(label, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+            val blocked = if (endCutout > 0) {
+                ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRects?.firstOrNull {
+                    it.right > frame.left && it.left < frame.right && it.bottom > frame.top && it.top < frame.bottom
+                }?.let { (it.top - frame.top).roundToInt() until (it.bottom - frame.top).roundToInt() }
+            } else null
+            val placement = remember(constraints.maxHeight, density, blocked) {
+                with(density) {
+                    placeSideButtons(constraints.maxHeight, 50.dp.roundToPx(), 40.dp.roundToPx(), 4.dp.roundToPx(), blocked)
                 }
             }
-            action(Icons.Outlined.Tune, "操作", onOpenMenu)
-            action(Icons.Outlined.Keyboard, "键盘", onKeyboard)
-            action(Icons.Outlined.DesktopWindows, "显示桌面", onShowDesktop)
-            action(Icons.Outlined.GridView, "任务视图", onShowWindows)
+            val compact = placement.buttonHeight == with(density) { 40.dp.roundToPx() }
+            Column(
+                Modifier.width(if (compact) 44.dp else SideBarWidth)
+                    .padding(
+                        top = with(density) { placement.top.toDp() },
+                        bottom = with(density) { placement.bottom.toDp() },
+                    )
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                @Composable fun action(index: Int, icon: ImageVector, label: String, click: () -> Unit) {
+                    if (index > 0) {
+                        val extra = if (index == placement.splitAfter) placement.extraGap else 0
+                        Spacer(Modifier.height(4.dp + with(density) { extra.toDp() }))
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().height(if (compact) 40.dp else 50.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(UuBarBg).clickable(onClick = click),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(icon, if (compact) label else null, tint = Color.White, modifier = Modifier.size(21.dp))
+                        if (!compact) Text(label, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                    }
+                }
+                action(0, Icons.Outlined.Tune, "操作", onOpenMenu)
+                action(1, Icons.Outlined.Keyboard, "键盘", onKeyboard)
+                action(2, Icons.Outlined.DesktopWindows, "显示桌面", onShowDesktop)
+                action(3, Icons.Outlined.GridView, "任务视图", onShowWindows)
+            }
         }
     }
 }
@@ -252,8 +305,14 @@ internal fun UuSessionMenu(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        // 菜单是独立窗口，和远程画面使用相同的短边布局，展开时侧栏不跳位。
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        DisposableEffect(window) {
+            window.configureSessionEdges()
+            onDispose { }
+        }
         Box(
             Modifier
                 .fillMaxSize()
@@ -262,6 +321,7 @@ internal fun UuSessionMenu(
             Row(
                 Modifier
                     .align(Alignment.CenterEnd)
+                    .width((if (isTablet) 316.dp else 304.dp) + SideBarWidth + SideBarEdge)
                     .fillMaxHeight()
                     .clickable(enabled = false) {},
             ) {
@@ -269,7 +329,7 @@ internal fun UuSessionMenu(
                     CompositionLocalProvider(LocalContentColor provides Color.White) {
                         Surface(
                             modifier = Modifier
-                                .width(if (isTablet) 316.dp else 304.dp)
+                                .weight(1f)
                                 .fillMaxHeight(),
                             color = UuDrawerBg,
                             contentColor = Color.White,
@@ -277,7 +337,9 @@ internal fun UuSessionMenu(
                             Column(
                                 Modifier
                                     .fillMaxSize()
-                                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                                    .windowInsetsPadding(
+                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+                                    )
                                     .verticalScroll(rememberScrollState())
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -439,21 +439,21 @@ fun PhoneSession(
                         })
                     }
                 } else if (!menu) {
-                    Box(Modifier.align(Alignment.CenterEnd)) {
-                        UuPhoneSideBar(
-                            onOpenMenu = {
-                                view.gestures.cancel()
-                                keyboardOpen.value = false
-                                menu = true
-                            },
-                            onKeyboard = { keyboardOpen.value = true },
-                            onShowDesktop = { kb.chord(listOf("MetaLeft", "KeyD")) },
-                            onShowWindows = {
-                                val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
-                                kb.chord(keys)
-                            },
-                        )
-                    }
+                    UuPhoneSideBar(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        bottomInset = barBottom + keysBar + navBar,
+                        onOpenMenu = {
+                            view.gestures.cancel()
+                            keyboardOpen.value = false
+                            menu = true
+                        },
+                        onKeyboard = { keyboardOpen.value = true },
+                        onShowDesktop = { kb.chord(listOf("MetaLeft", "KeyD")) },
+                        onShowWindows = {
+                            val keys = if (os == OsKind.MAC) listOf("ControlLeft", "ArrowUp") else listOf("MetaLeft", "Tab")
+                            kb.chord(keys)
+                        },
+                    )
                 }
                 val showMouseOverlay = !access.viewOnly && !covered && editor == null &&
                     !inputBar && !imeVisible &&

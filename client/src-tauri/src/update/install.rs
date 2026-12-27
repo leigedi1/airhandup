@@ -136,7 +136,7 @@ fn describe(e: ureq::Error) -> String {
     }
 }
 
-/// 这个通道上的发布：正式版问 GitHub 标成"最新"的那一个（发布流程把每个正式版标成最新），预发布版要最近的 30 个
+/// 两端可独立发布。读取最近 30 条，再按通道及本平台安装包的版本筛选。
 pub(super) fn releases(
     agent: &ureq::Agent,
     repo: &str,

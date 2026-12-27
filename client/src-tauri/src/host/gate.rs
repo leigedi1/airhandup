@@ -22,6 +22,7 @@ static VIEW_ONLY: LazyLock<watch::Sender<bool>> =
 pub struct DesktopGate {
     identity: Identity,
     pairing: Pairing,
+    pub(super) shutdown_timer: Arc<super::device_action::ShutdownTimer>,
     hub: StatusHub,
     active_keys: std::sync::Mutex<std::collections::HashMap<u64, PublicKey>>,
 }
@@ -76,6 +77,7 @@ impl DesktopGate {
         Arc::new(Self {
             identity,
             pairing,
+            shutdown_timer: Default::default(),
             hub,
             active_keys: std::sync::Mutex::default(),
         })
@@ -89,11 +91,18 @@ impl DesktopGate {
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
     pub fn forget_paired(&self) {
         self.pairing.forget();
+        self.shutdown_timer.cancel();
     }
 
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
         self.pairing.reset();
+        self.shutdown_timer.cancel();
+    }
+
+    // 普通连接允许账户设备免配对，电源操作只认本机实际保存的配对记录。
+    pub(super) fn paired_for_power(&self, key: &PublicKey) -> bool {
+        self.pairing.is_known(key)
     }
 
     pub fn set_view_only(&self, on: bool) {
@@ -102,6 +111,7 @@ impl DesktopGate {
                 VIEW_ONLY.send_replace(on);
                 if on {
                     // 也结束断线后保留、没有活动会话的终端。
+                    self.shutdown_timer.cancel();
                     super::terminal::kill_all();
                 }
             }
@@ -293,11 +303,13 @@ mod tests {
         let hub = crate::status::new_hub();
         let gate = DesktopGate::load(hub.clone());
         let key = *Identity::generate().public();
+        assert!(!gate.paired_for_power(&key));
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
+        assert!(gate.paired_for_power(&key));
         assert!(gate.pairing.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 1);
         gate.reset();
-        assert!(!gate.pairing.is_known(&key));
+        assert!(!gate.paired_for_power(&key));
         assert_eq!(hub.borrow().host.paired, 0);
     }
 }

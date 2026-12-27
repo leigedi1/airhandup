@@ -2,6 +2,8 @@ package app.airhand.android.ui
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -16,10 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -38,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.airhand.android.R
 
@@ -69,7 +75,7 @@ internal fun Modifier.glassSource(): Modifier {
 private val PillShape = RoundedCornerShape(50)
 
 @Composable
-internal fun Modifier.glassPill(selected: Boolean = false): Modifier {
+internal fun Modifier.glassPill(): Modifier {
     val source = LocalGlassBackdrop.current
     val sample = if (source != null) rememberGraphicsLayer() else null
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -77,10 +83,6 @@ internal fun Modifier.glassPill(selected: Boolean = false): Modifier {
     val light = colors.surface.luminance() > .5f
     val base = if (light) Color.White else colors.surfaceContainerHigh
     val opacity = if (source == null) .88f else if (light) .48f else .64f
-    val selection by animateColorAsState(
-        if (selected) colors.primary.copy(alpha = if (light) .16f else .24f) else Color.Transparent,
-        label = "glass selection",
-    )
     val rim = Brush.verticalGradient(listOf(
         Color.White.copy(alpha = if (light) .94f else .38f),
         Color.White.copy(alpha = if (light) .35f else .09f),
@@ -122,15 +124,61 @@ internal fun Modifier.glassPill(selected: Boolean = false): Modifier {
                     }
                 }
                 drawRect(frost)
-                if (selection.alpha > 0f) drawRect(selection)
             }
         }
         .border(1.dp, rim, PillShape)
 }
 
+/** 一行只采样一次背景。选中项仅在整条玻璃内移动，不单独加描边或阴影。 */
+@Composable
+internal fun GlassTabRow(
+    labels: List<Int>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable ((Int, Color) -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val highlight = colors.primary.copy(alpha = if (colors.surface.luminance() > .5f) .16f else .24f)
+    val indicator by animateFloatAsState(selectedIndex.toFloat(), tween(190), label = "selected tab")
+    Row(
+        modifier.glassPill().selectableGroup().padding(4.dp)
+            .drawBehind {
+                val width = size.width / labels.size
+                val start = if (layoutDirection == LayoutDirection.Ltr) indicator else labels.lastIndex - indicator
+                drawRoundRect(
+                    color = highlight,
+                    topLeft = Offset(start * width, 0f),
+                    size = Size(width, size.height),
+                    cornerRadius = CornerRadius(size.height / 2),
+                )
+            },
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = selectedIndex == index
+            val tint by animateColorAsState(
+                if (selected) colors.onPrimaryContainer else colors.onSurface,
+                label = "tab tint",
+            )
+            Column(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .selectable(selected, role = Role.Tab, onClick = { onSelect(index) }),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                icon?.invoke(index, tint)
+                Text(
+                    stringResource(label), color = tint, style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun FloatingNavigation(tab: Int, sharing: Boolean, onTab: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
     val tabs = listOf(
         R.string.tab_connect to Icons.Outlined.Devices,
         R.string.tab_share to Icons.AutoMirrored.Outlined.ScreenShare,
@@ -138,30 +186,14 @@ internal fun FloatingNavigation(tab: Int, sharing: Boolean, onTab: (Int) -> Unit
     )
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.widthIn(max = 484.dp).fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            tabs.forEachIndexed { index, (label, icon) ->
-                val selected = tab == index
-                val tint by animateColorAsState(
-                    if (selected) colors.onPrimaryContainer else colors.onSurface,
-                    label = "tab tint",
-                )
-                Column(
-                    Modifier.weight(1f).glassPill(selected)
-                        .selectable(selected, role = Role.Tab, onClick = { onTab(index) })
-                        .heightIn(min = 56.dp).padding(vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    BadgedBox(badge = { if (index == MainActivity.TAB_SHARE && sharing) Badge() }) {
-                        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-                    }
-                    Text(stringResource(label), color = tint, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+        GlassTabRow(
+            labels = tabs.map { it.first },
+            selectedIndex = tab,
+            onSelect = onTab,
+            modifier = Modifier.widthIn(max = 484.dp).fillMaxWidth(),
+        ) { index, tint ->
+            BadgedBox(badge = { if (index == MainActivity.TAB_SHARE && sharing) Badge() }) {
+                Icon(tabs[index].second, null, tint = tint, modifier = Modifier.size(22.dp))
             }
         }
     }

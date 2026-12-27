@@ -105,9 +105,28 @@ object Media {
 
 /** 独立的一次性操作，不是桌面会话中的输入。列表以已知系统为准，实际能力由被控端检查。 */
 enum class DeviceAction(val wire: String) {
-    LOCK_SCREEN("lockScreen"), RESTART("restart"), SHUTDOWN("shutdown"), POWER_MENU("powerMenu");
+    LOCK_SCREEN("lockScreen"), RESTART("restart"), SHUTDOWN("shutdown"), POWER_MENU("powerMenu"),
+    SCHEDULE_SHUTDOWN("scheduleShutdown"), CANCEL_SHUTDOWN("cancelShutdown");
+
+    val isPowerAction get() = this in powerActions || this == CANCEL_SHUTDOWN
+
+    internal fun payload(minutes: Int?): Any {
+        if (this == SCHEDULE_SHUTDOWN) {
+            require(minutes != null && minutes in shutdownRange)
+            return JSONObject().put(wire, minutes)
+        }
+        require(minutes == null)
+        return wire
+    }
 
     companion object {
+        val shutdownRange = 1..1440
+
+        private val powerActions = listOf(SHUTDOWN, RESTART, SCHEDULE_SHUTDOWN)
+
+        fun powerForHost(os: OsKind): List<DeviceAction> =
+            if (SHUTDOWN in forHost(os)) powerActions else emptyList()
+
         fun forHost(os: OsKind): List<DeviceAction> = when (os) {
             OsKind.WINDOWS, OsKind.MAC, OsKind.LINUX -> listOf(LOCK_SCREEN, RESTART, SHUTDOWN)
             OsKind.ANDROID -> listOf(LOCK_SCREEN, POWER_MENU)
@@ -127,6 +146,8 @@ enum class DeviceAction(val wire: String) {
                 "accepted" -> null
                 "unavailable" -> Problem("deviceActionUnavailable")
                 "failed" -> Problem("deviceActionFailed")
+                "pairingRequired" -> Problem("pairingRequired")
+                "noTimer" -> Problem("noShutdownTimer")
                 else -> Problem("deviceActionUnknown")
             }
         }
@@ -140,12 +161,12 @@ enum class DeviceAction(val wire: String) {
 object Commands {
     private fun cmd(name: String, sid: Int): JSONObject = JSONObject().put("cmd", name).put("sid", sid)
 
-    fun deviceAction(device: SavedDevice, action: DeviceAction): JSONObject = JSONObject()
+    fun deviceAction(device: SavedDevice, action: DeviceAction, minutes: Int? = null): JSONObject = JSONObject()
         .put("cmd", "deviceAction")
         .put("code", device.code)
         .put("hostKey", requireNotNull(device.hostKey))
         .put("resume", Resume.toJson(device.resume))
-        .put("action", action.wire)
+        .put("action", action.payload(minutes))
 
     /**
      * 控制码加上连接选项（Rust 的 `airhand_link::controller::ConnectOptions`，和桌面版、网页版一样）：

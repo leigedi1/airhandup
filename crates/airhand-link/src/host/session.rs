@@ -876,6 +876,17 @@ mod tests {
 
     #[tokio::test]
     async fn device_action_runs_once_only_after_confirmation_and_never_starts_a_desktop() {
+        for action in [
+            DeviceAction::Shutdown,
+            DeviceAction::Restart,
+            DeviceAction::ScheduleShutdown(30.try_into().unwrap()),
+            DeviceAction::CancelShutdown,
+        ] {
+            check_device_action(action).await;
+        }
+    }
+
+    async fn check_device_action(expected: DeviceAction) {
         use crate::controller::{FromHost, establish};
         use crate::lanes::{Router, open_lane};
         use crate::secure::{Identity, InitiatorParams, controller_intro, initiate};
@@ -896,7 +907,7 @@ mod tests {
         let gate = Paired(Identity::generate(), *me.public());
         let mut intro =
             controller_intro("phone", "Android", Default::default(), false, vec![], false);
-        intro.mode = SessionMode::DeviceAction(DeviceAction::Shutdown);
+        intro.mode = SessionMode::DeviceAction(expected);
         let (initiator, init) = initiate(InitiatorParams {
             code: 123456,
             me: &me,
@@ -953,7 +964,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(calls, [DeviceAction::Shutdown]);
+        assert_eq!(calls, [expected]);
     }
 
     #[tokio::test]
