@@ -92,12 +92,14 @@ impl DesktopGate {
     pub fn forget_paired(&self) {
         self.pairing.forget();
         self.shutdown_timer.cancel();
+        super::virtual_display::clear_persistent_privacy();
     }
 
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
         self.pairing.reset();
         self.shutdown_timer.cancel();
+        super::virtual_display::clear_persistent_privacy();
     }
 
     // 普通连接允许账户设备免配对，电源操作只认本机实际保存的配对记录。
@@ -112,6 +114,7 @@ impl DesktopGate {
                 if on {
                     // 也结束断线后保留、没有活动会话的终端。
                     self.shutdown_timer.cancel();
+                    super::virtual_display::clear_persistent_privacy();
                     super::terminal::kill_all();
                 }
             }

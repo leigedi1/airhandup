@@ -63,7 +63,11 @@ pub(super) async fn run(
     key: PublicKey,
     action: DeviceAction,
 ) -> DeviceActionStatus {
-    if action != DeviceAction::LockScreen && !gate.paired_for_power(&key) {
+    if !matches!(
+        action,
+        DeviceAction::LockScreen | DeviceAction::PrivacyOn | DeviceAction::PrivacyOff
+    ) && !gate.paired_for_power(&key)
+    {
         return DeviceActionStatus::PairingRequired;
     }
     if *gate.view_only().borrow() {
@@ -104,6 +108,14 @@ pub(super) async fn run(
                 return DeviceActionStatus::NoTimer;
             }
             true
+        }
+        DeviceAction::PrivacyOn | DeviceAction::PrivacyOff => {
+            if cfg!(test) {
+                return DeviceActionStatus::Accepted;
+            }
+            return super::virtual_display::set_persistent_privacy(
+                action == DeviceAction::PrivacyOn,
+            );
         }
     };
     if accepted {
@@ -203,6 +215,30 @@ mod tests {
         gate.forget_paired();
         assert!(!gate.shutdown_timer.cancel());
         assert_eq!(submit(schedule).await, DeviceActionStatus::PairingRequired);
+    }
+
+    #[tokio::test]
+    async fn persistent_privacy_actions_allow_known_controllers_unless_view_only() {
+        let gate = DesktopGate::load(crate::status::new_hub());
+        let key = [9; 32];
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyOn).await,
+            DeviceActionStatus::Accepted
+        );
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyOff).await,
+            DeviceActionStatus::Accepted
+        );
+        gate.set_view_only(true);
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyOn).await,
+            DeviceActionStatus::Unavailable
+        );
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyOff).await,
+            DeviceActionStatus::Unavailable
+        );
+        gate.set_view_only(false);
     }
 
     #[tokio::test]

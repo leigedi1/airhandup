@@ -78,6 +78,11 @@
     <string name="device_waiting">对方不在线 · 上线后自动连接</string>
     <string name="device_waiting_tv">对方不在线 · 上线后自动连接（再按一次取消）</string>
     <string name="device_rename">重命名</string>
+    <string name="device_persistent_privacy">防窥</string>
+    <string name="device_privacy_on">%1$s · 已开启防窥</string>
+    <string name="device_privacy_off">%1$s · 已关闭防窥</string>
+    <string name="action_privacy_on">开启防窥</string>
+    <string name="action_privacy_off">关闭防窥</string>
     <string name="device_auto_privacy">连接时自动开启防窥模式</string>
     <string name="device_auto_host_mute">连接时自动静音被控端</string>
     <string name="copy_code">复制控制码</string>

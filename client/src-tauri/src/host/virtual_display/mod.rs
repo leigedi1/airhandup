@@ -171,6 +171,8 @@ struct Wanted {
     extension_fallback: Option<ExtensionResolution>,
     /// 本机的连接策略，与当前是否正在防窥分开。
     policy: PrivacyPolicy,
+    /// 控制端“更多”菜单里打开的常驻防窥开关。优先级高于自动防窥，断开连接也不会关闭。
+    persistent_privacy: bool,
     /// 打开了防窥的会话
     holders: HashSet<u64>,
     /// 打开防窥的会话都结束了：接着开着，直到 [`release_privacy`]（最多到这个时刻，见模块说明）
@@ -221,7 +223,9 @@ enum Extension {
 
 impl Wanted {
     fn privacy(&self, now: Instant) -> bool {
-        !self.holders.is_empty() || self.linger.is_some_and(|t| now < t)
+        self.persistent_privacy
+            || !self.holders.is_empty()
+            || self.linger.is_some_and(|t| now < t)
     }
 
     #[cfg(any(windows, target_os = "macos"))]
@@ -229,6 +233,7 @@ impl Wanted {
         self.policy = policy;
         // 手动和自动之间切换不改变本次开关。禁止则马上撤销，包括等待重连的防窥。
         if policy == PrivacyPolicy::Disabled {
+            self.persistent_privacy = false;
             self.holders.clear();
             self.linger = None;
             self.failed = None;
@@ -282,9 +287,46 @@ impl Wanted {
             self.extensions.clear();
             self.holders.insert(id);
         } else {
+            self.persistent_privacy = false;
             self.holders.clear();
         }
         tracing::info!(session_id = id, on, "privacy mode requested");
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn set_persistent_privacy(
+        &mut self,
+        on: bool,
+        now: Instant,
+    ) -> airhand_proto::session::DeviceActionStatus {
+        use airhand_proto::session::DeviceActionStatus;
+        if !on {
+            self.persistent_privacy = false;
+            self.holders.clear();
+            self.linger = None;
+            self.failed = None;
+            tracing::info!("persistent privacy mode turned off");
+            return DeviceActionStatus::Accepted;
+        }
+        if self.policy == PrivacyPolicy::Disabled || !self.privacy_possible(now) {
+            return DeviceActionStatus::Unavailable;
+        }
+        #[cfg(windows)]
+        {
+            self.active_saver = self.use_saver(now);
+            if self.active_saver && self.extending() {
+                self.failed = Some(
+                    "disconnect the wireless display before using the privacy screen".into(),
+                );
+                return DeviceActionStatus::Failed;
+            }
+        }
+        self.failed = None;
+        self.linger = None;
+        self.extensions.clear();
+        self.persistent_privacy = true;
+        tracing::info!("persistent privacy mode turned on");
+        DeviceActionStatus::Accepted
     }
 
     fn leave(&mut self, id: u64, now: Instant) {
@@ -312,6 +354,7 @@ impl Wanted {
         #[cfg(windows)]
         if !usable && !self.active_saver {
             // 隔离中途驱动被移除：不能让已经失效的请求一直占着防窥开关。屏保不依赖它。
+            self.persistent_privacy = false;
             self.holders.clear();
             self.linger = None;
             self.on = false;
@@ -691,6 +734,7 @@ fn fail(detail: String) {
 #[cfg(any(windows, target_os = "macos"))]
 fn failed(w: &mut Wanted, detail: String) {
     tracing::warn!("privacy mode failed: {detail}");
+    w.persistent_privacy = false;
     w.holders.clear();
     w.linger = None;
     w.on = false;
@@ -751,7 +795,11 @@ pub fn join(session_id: u64) -> Lease {
 impl Lease {
     /// Windows 在确认握手之前不要先唤醒可能要隔离或遮住的显示器。
     pub(super) fn defer_wake(&self, requested: bool) -> bool {
-        match HUB.wants.lock().unwrap().policy {
+        let w = HUB.wants.lock().unwrap();
+        if w.persistent_privacy {
+            return true;
+        }
+        match w.policy {
             PrivacyPolicy::Disabled => false,
             PrivacyPolicy::Manual => requested,
             PrivacyPolicy::Automatic => true,
@@ -929,13 +977,74 @@ pub fn release_privacy() {
         w.controls.reset_desktop();
         w.poke();
     }
-    if !w.holders.is_empty() || w.linger.is_none() {
+    if w.persistent_privacy || !w.holders.is_empty() || w.linger.is_none() {
         return;
     }
     w.linger = None;
     tracing::info!("privacy mode ends with the remote control");
     publish(&w);
     w.poke();
+}
+
+/// 由已配对控制端的“更多”菜单直接开关常驻防窥，不依赖远程桌面会话。
+pub(crate) fn set_persistent_privacy(on: bool) -> airhand_proto::session::DeviceActionStatus {
+    use airhand_proto::session::DeviceActionStatus;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = on;
+        DeviceActionStatus::Unavailable
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        if !on {
+            let mut w = HUB.wants.lock().unwrap();
+            let status = w.set_persistent_privacy(false, Instant::now());
+            publish(&w);
+            w.poke();
+            return status;
+        }
+        let usable = available();
+        #[cfg(target_os = "macos")]
+        let privacy = curtain::usable();
+        let mut w = HUB.wants.lock().unwrap();
+        w.set_usable(usable);
+        #[cfg(target_os = "macos")]
+        {
+            w.curtain = privacy;
+        }
+        if w.policy == PrivacyPolicy::Disabled {
+            return DeviceActionStatus::Unavailable;
+        }
+        if !cfg!(test) && !w.running {
+            #[cfg(windows)]
+            if usable || saver::supported() {
+                w.stopping = false;
+                w.running = manager::spawn();
+            }
+            #[cfg(target_os = "macos")]
+            if usable || privacy {
+                w.running = true;
+                w.stopping = false;
+                mac::spawn();
+            }
+        }
+        let status = w.set_persistent_privacy(true, Instant::now());
+        publish(&w);
+        if status == DeviceActionStatus::Accepted {
+            w.poke();
+        }
+        status
+    }
+}
+
+/// 清除常驻防窥（撤销配对、更换控制码或切到仅观看时）。
+pub(crate) fn clear_persistent_privacy() {
+    let mut w = HUB.wants.lock().unwrap();
+    if w.persistent_privacy {
+        w.persistent_privacy = false;
+        publish(&w);
+        w.poke();
+    }
 }
 
 /// 被控端在运行、开着"不自动睡眠"（macOS，见 `power`）：没有会话时也预备着镜像的虚拟显示器，合上盖子之后
@@ -1194,6 +1303,47 @@ mod tests {
         w.sessions.insert(5);
         w.start_privacy(5, true, false, now);
         assert_eq!(w.holders, HashSet::from([5]));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn persistent_privacy_overrides_auto_privacy_and_survives_disconnect() {
+        use airhand_proto::session::DeviceActionStatus;
+        let now = Instant::now();
+        let mut w = desktop(PrivacyPolicy::Manual);
+        w.sessions.clear();
+        assert_eq!(
+            w.set_persistent_privacy(true, now),
+            DeviceActionStatus::Accepted
+        );
+        assert!(w.privacy(now));
+        assert_eq!(privacy_status(&w, now).state, PrivacyState::Starting);
+        w.on = true;
+        assert_eq!(privacy_status(&w, now).state, PrivacyState::On);
+
+        // 连接一个关闭了自动防窥的会话，再断开，常驻防窥依然保持开启。
+        w.sessions.insert(1);
+        w.start_privacy(1, true, false, now);
+        w.leave(1, now);
+        assert!(w.privacy(now));
+        assert!(w.persistent_privacy);
+
+        // 关闭常驻防窥后立即释放。
+        assert_eq!(
+            w.set_persistent_privacy(false, now),
+            DeviceActionStatus::Accepted
+        );
+        assert!(!w.privacy(now));
+
+        // 被控端禁用防窥时拒绝开启并清除状态。
+        w.set_persistent_privacy(true, now);
+        w.set_policy(PrivacyPolicy::Disabled);
+        assert!(!w.persistent_privacy);
+        assert!(!w.privacy(now));
+        assert_eq!(
+            w.set_persistent_privacy(true, now),
+            DeviceActionStatus::Unavailable
+        );
     }
 
     #[cfg(any(windows, target_os = "macos"))]

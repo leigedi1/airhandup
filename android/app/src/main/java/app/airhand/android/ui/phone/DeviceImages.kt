@@ -36,7 +36,7 @@ private class ImageCache(maxBytes: Int, val maxEdge: Int) : LruCache<String, Bit
 }
 
 private val covers = ImageCache(12 * 1024 * 1024, 2048)
-private val icons = ImageCache(2 * 1024 * 1024, 64)
+private val icons = ImageCache(4 * 1024 * 1024, 128)
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val imageDispatcher = Dispatchers.Default.limitedParallelism(2)
 

@@ -157,6 +157,9 @@ pub enum TermRequest {
     QuickApps {
         #[n(0)]
         launch: Option<String>,
+        /// 缺省沿用 32px 小图标，旧客户端无法解码大图。
+        #[n(1)]
+        large_icons: Option<bool>,
     },
 }
 
@@ -288,7 +291,8 @@ mod tests {
             },
             TermRequest::Ack { id: 1, offset: 99 },
             TermRequest::Close { id: 1 },
-            TermRequest::QuickApps { launch: None },
+            TermRequest::QuickApps { launch: None, large_icons: None },
+            TermRequest::QuickApps { launch: None, large_icons: Some(true) },
             TermRequest::DetachAll,
         ];
         for r in reqs {

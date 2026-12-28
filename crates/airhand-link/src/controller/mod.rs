@@ -330,7 +330,11 @@ pub enum Command {
     Disconnect {
         sid: u32,
     },
-    QuickApps { sid: u32, launch: Option<String> },
+    QuickApps {
+        sid: u32,
+        launch: Option<String>,
+        large_icons: Option<bool>,
+    },
     /// 远程终端（见模块说明的"远程终端"）：开第 `term` 个终端（编号由界面分配，一个会话里不重复；不叫 `id`：
     /// 控制台的命令里 `id` 是请求的编号）。带着 `resume` 是接回断线前的那个
     TerminalOpen {
@@ -993,7 +997,9 @@ impl ControllerService {
                 self.disconnect(sid);
                 return Ok(());
             }
-            Command::QuickApps { sid, launch } => (sid, terminal(TermRequest::QuickApps { launch })),
+            Command::QuickApps { sid, launch, large_icons } => {
+                (sid, terminal(TermRequest::QuickApps { launch, large_icons }))
+            }
             Command::TerminalOpen {
                 sid,
                 term: id,

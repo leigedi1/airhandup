@@ -188,7 +188,7 @@ class RemoteSession(
 
     /** 新建桌面时读一次偏好。之后跟随对方报告的状态，临时关闭后重连不会重新打开。 */
     @Volatile
-    private var privacyWanted = initialMode == Mode.CONTROL && saved?.autoPrivacy == true
+    private var privacyWanted = initialMode == Mode.CONTROL && (saved?.persistentPrivacy == true || saved?.autoPrivacy == true)
     val privacyDeclined = MutableStateFlow(false)
 
     /**
@@ -975,6 +975,7 @@ class RemoteSession(
         val s = privacyState.value
         if (s != null && !s.usable) return
         privacyWanted = on
+        if (!on) app.devices.setPersistentPrivacy(deviceId, false)
         if (s == null || handle == 0L || sid < 0 || closed) return
         command { Commands.privacy(it, on) }
         privacyDetail.value = null

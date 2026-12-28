@@ -30,10 +30,19 @@ internal data class QuickApp(val id: String, val name: String, val icon: String)
                 val id = row.getString(0)
                 val name = row.getString(1)
                 val icon = row.getString(2)
-                require(validId.matches(id) && name.isNotBlank() && name.length <= 512 && icon.length <= 6400)
+                require(validId.matches(id) && name.isNotBlank() && name.length <= 512 && icon.length <= 24 * 1024)
                 add(QuickApp(id, name, icon))
             }
         }
+    }
+}
+
+// 刷新图标不改变固定顺序，不丢弃电脑暂时未列出的快捷方式。
+internal fun refreshQuickIcons(saved: List<QuickApp>, loaded: List<QuickApp>): List<QuickApp> {
+    val byId = loaded.associateBy { it.id }
+    return saved.map { old ->
+        val icon = byId[old.id]?.icon
+        if (icon.isNullOrEmpty() || icon == old.icon) old else old.copy(icon = icon)
     }
 }
 
@@ -85,6 +94,7 @@ internal suspend fun quickRequest(device: SavedDevice, launch: String?): List<Qu
                         }
                         val request = JSONObject().put("cmd", "quickApps").put("sid", sid)
                             .put("launch", launch ?: JSONObject.NULL)
+                            .put("largeIcons", launch == null)
                         val result = JSONObject(Native.ctlCall(h, request.toString()))
                         if (result.has("err")) fail(Problem.parse(result.optJSONObject("err")))
                         sent = true

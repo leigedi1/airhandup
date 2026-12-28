@@ -107,8 +107,8 @@ struct DesktopShells;
 
 impl Shells for DesktopShells {
     #[cfg(windows)]
-    fn quick_apps(&self, launch: Option<String>) -> Option<Vec<(String,String,String)>> {
-        quick_apps::request(launch)
+    fn quick_apps(&self, launch: Option<String>, large_icons: bool) -> Option<Vec<(String,String,String)>> {
+        quick_apps::request(launch, large_icons)
     }
 
     fn spawn(&self, size: TermSize) -> Result<Pty, SpawnError> {

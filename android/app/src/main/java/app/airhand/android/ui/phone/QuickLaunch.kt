@@ -24,6 +24,7 @@ import app.airhand.android.AirhandApp
 import app.airhand.android.controller.QuickApp
 import app.airhand.android.controller.QuickProblem
 import app.airhand.android.controller.quickRequest
+import app.airhand.android.controller.refreshQuickIcons
 import app.airhand.android.data.SavedDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,10 @@ private fun AppIcon(entry: QuickApp?, large: Boolean) {
         Box(contentAlignment = Alignment.Center) {
             when {
                 entry == null -> Icon(Icons.Outlined.Add, null)
-                image != null -> Image(image, null, Modifier.size(if (large) 36.dp else 28.dp))
+                image != null -> Image(
+                    image, null, Modifier.size(if (large) 36.dp else 28.dp),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                )
                 else -> Text(entry.name.take(1), style = MaterialTheme.typography.titleLarge)
             }
         }
@@ -62,6 +66,11 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
         }
     }
     val saved = entries.orEmpty()
+    fun persist(chosen: List<QuickApp>) {
+        if (chosen == entries) return
+        entries = chosen
+        prefs.edit().putString(key, JSONArray().apply { chosen.forEach { put(it.json()) } }.toString()).apply()
+    }
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<QuickApp?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -119,9 +128,8 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
     }
     if (editing) {
         ModalBottomSheet(onDismissRequest = { editing = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            AppPicker(device, saved, close = { editing = false }) { chosen ->
-                entries = chosen
-                prefs.edit().putString(key, JSONArray().apply { chosen.forEach { put(it.json()) } }.toString()).apply()
+            AppPicker(device, saved, close = { editing = false }, refreshSaved = ::persist) { chosen ->
+                persist(chosen)
                 status = null
                 editing = false
             }
@@ -130,18 +138,25 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
 }
 
 @Composable
-private fun AppPicker(device: SavedDevice, saved: List<QuickApp>, close: () -> Unit, save: (List<QuickApp>) -> Unit) {
+private fun AppPicker(
+    device: SavedDevice,
+    saved: List<QuickApp>,
+    close: () -> Unit,
+    refreshSaved: (List<QuickApp>) -> Unit,
+    save: (List<QuickApp>) -> Unit,
+) {
     var loaded by remember { mutableStateOf(emptyList<QuickApp>()) }
     var selected by remember { mutableStateOf(saved.map { it.id }.toSet()) }
     var query by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var problem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(refresh) {
+    LaunchedEffect(device.id, device.hostKey, refresh) {
         loading = true
         problem = null
         try {
             loaded = quickRequest(device, null)
+            refreshSaved(refreshQuickIcons(saved, loaded))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,7 +165,13 @@ private fun AppPicker(device: SavedDevice, saved: List<QuickApp>, close: () -> U
             loading = false
         }
     }
-    val all = remember(saved, loaded) { (saved + loaded).associateBy { it.id } }
+    val all = remember(saved, loaded) {
+        val apps = saved.associateByTo(linkedMapOf()) { it.id }
+        loaded.forEach { app ->
+            apps[app.id] = if (app.icon.isEmpty()) apps[app.id] ?: app else app
+        }
+        apps
+    }
     val search = query.trim()
     val shown = remember(all, search) {
         if (search.isEmpty()) all.values.toList() else all.values.filter { it.name.contains(search, ignoreCase = true) }

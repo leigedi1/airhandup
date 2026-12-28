@@ -421,6 +421,8 @@ data class SavedDevice(
     val swapCtrlCommand: Boolean = false,
     /** 只在新建远程控制会话时请求防窥。 */
     val autoPrivacy: Boolean = false,
+    /** 独立常驻防窥开关，优先级高于自动防窥，断开连接后仍保持开启。 */
+    val persistentPrivacy: Boolean = false,
     /** 新建远程控制会话时请求静音对方的默认输出。 */
     val autoHostMute: Boolean = false,
     val server: String = "",
@@ -440,6 +442,7 @@ data class SavedDevice(
         .put("hostKey", hostKey ?: JSONObject.NULL)
         .put("swapCtrlCommand", swapCtrlCommand)
         .put("autoPrivacy", autoPrivacy)
+        .put("persistentPrivacy", persistentPrivacy)
         .put("autoHostMute", autoHostMute)
 
     companion object {
@@ -454,6 +457,7 @@ data class SavedDevice(
             hostKey = o.optStringOrNull("hostKey"),
             swapCtrlCommand = o.optBoolean("swapCtrlCommand"),
             autoPrivacy = o.opt("autoPrivacy") == true,
+            persistentPrivacy = o.opt("persistentPrivacy") == true,
             autoHostMute = o.opt("autoHostMute") == true,
         )
     }
@@ -557,6 +561,11 @@ class DeviceStore internal constructor(primary: String, text: String?, private v
     @Synchronized
     fun setAutoPrivacy(id: String, on: Boolean) {
         set(_flow.value.map { if (it.id == id) it.copy(autoPrivacy = on) else it })
+    }
+
+    @Synchronized
+    fun setPersistentPrivacy(id: String, on: Boolean) {
+        set(_flow.value.map { if (it.id == id) it.copy(persistentPrivacy = on) else it })
     }
 
     @Synchronized

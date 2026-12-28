@@ -358,6 +358,7 @@ fn connect_options() -> (Value, ConnectOptions) {
             view_only: false,
             extension: None,
             extension_position: None,
+            takeover_account: None,
         },
     )
 }

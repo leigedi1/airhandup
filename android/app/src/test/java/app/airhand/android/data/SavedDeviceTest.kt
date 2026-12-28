@@ -10,9 +10,11 @@ class SavedDeviceTest {
     fun autoPrivacyIsOptInPerDevice() {
         val old = SavedDevice.parse(JSONObject().put("code", "482913").put("hostOs", "Windows 11"))
         assertFalse(old.autoPrivacy)
-        val enabled = old.copy(autoPrivacy = true)
+        assertFalse(old.persistentPrivacy)
+        val enabled = old.copy(autoPrivacy = true, persistentPrivacy = true)
         assertEquals(enabled, SavedDevice.parse(enabled.toJson()))
         assertFalse(SavedDevice.parse(enabled.toJson().put("autoPrivacy", "true")).autoPrivacy)
+        assertFalse(SavedDevice.parse(enabled.toJson().put("persistentPrivacy", "true")).persistentPrivacy)
     }
 
     @Test

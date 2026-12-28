@@ -106,7 +106,8 @@ object Media {
 /** 独立的一次性操作，不是桌面会话中的输入。列表以已知系统为准，实际能力由被控端检查。 */
 enum class DeviceAction(val wire: String) {
     LOCK_SCREEN("lockScreen"), RESTART("restart"), SHUTDOWN("shutdown"), POWER_MENU("powerMenu"),
-    SCHEDULE_SHUTDOWN("scheduleShutdown"), CANCEL_SHUTDOWN("cancelShutdown");
+    SCHEDULE_SHUTDOWN("scheduleShutdown"), CANCEL_SHUTDOWN("cancelShutdown"),
+    PRIVACY_ON("privacyOn"), PRIVACY_OFF("privacyOff");
 
     val isPowerAction get() = this in powerActions || this == CANCEL_SHUTDOWN
 

@@ -59,7 +59,9 @@ fn device_action(shared: &Shared, action: DeviceAction) -> DeviceActionStatus {
         DeviceAction::Restart
         | DeviceAction::Shutdown
         | DeviceAction::ScheduleShutdown(_)
-        | DeviceAction::CancelShutdown => return DeviceActionStatus::Unavailable,
+        | DeviceAction::CancelShutdown
+        | DeviceAction::PrivacyOn
+        | DeviceAction::PrivacyOff => return DeviceActionStatus::Unavailable,
     };
     let info = shared.info.lock().unwrap();
     if *shared.view_only.borrow()
@@ -373,6 +375,8 @@ mod tests {
             DeviceAction::ScheduleShutdown(30.try_into().unwrap()),
             DeviceAction::CancelShutdown,
             DeviceAction::PowerMenu,
+            DeviceAction::PrivacyOn,
+            DeviceAction::PrivacyOff,
         ] {
             assert_eq!(device_action(sh, action), DeviceActionStatus::Unavailable);
         }

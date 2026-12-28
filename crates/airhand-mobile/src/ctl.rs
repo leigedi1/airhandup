@@ -412,6 +412,22 @@ mod tests {
                 ..
             }
         ));
+        cmd["action"] = json!("privacyOn");
+        assert!(matches!(
+            serde_json::from_value::<Cmd>(cmd.clone()).unwrap(),
+            Cmd::DeviceAction {
+                action: DeviceAction::PrivacyOn,
+                ..
+            }
+        ));
+        cmd["action"] = json!("privacyOff");
+        assert!(matches!(
+            serde_json::from_value::<Cmd>(cmd.clone()).unwrap(),
+            Cmd::DeviceAction {
+                action: DeviceAction::PrivacyOff,
+                ..
+            }
+        ));
         cmd["action"] = json!("unknown");
         assert!(serde_json::from_value::<Cmd>(cmd.clone()).is_err());
         cmd["action"] = json!("shutdown");

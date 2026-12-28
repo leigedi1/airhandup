@@ -208,6 +208,8 @@ class ProtocolTest {
         }
         assertTrue(runCatching { Commands.deviceAction(device, DeviceAction.SHUTDOWN, 5) }.isFailure)
         assertEquals("cancelShutdown", Commands.deviceAction(device, DeviceAction.CANCEL_SHUTDOWN).getString("action"))
+        assertEquals("privacyOn", Commands.deviceAction(device, DeviceAction.PRIVACY_ON).getString("action"))
+        assertEquals("privacyOff", Commands.deviceAction(device, DeviceAction.PRIVACY_OFF).getString("action"))
     }
 
     @Test

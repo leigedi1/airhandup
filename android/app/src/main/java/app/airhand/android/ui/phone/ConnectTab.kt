@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -77,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -163,6 +165,8 @@ internal val DeviceAction.label get() = when (this) {
     DeviceAction.POWER_MENU -> R.string.action_power_menu
     DeviceAction.SCHEDULE_SHUTDOWN -> R.string.action_schedule_shutdown
     DeviceAction.CANCEL_SHUTDOWN -> R.string.action_cancel_shutdown
+    DeviceAction.PRIVACY_ON -> R.string.action_privacy_on
+    DeviceAction.PRIVACY_OFF -> R.string.action_privacy_off
 }
 
 internal val DeviceAction.icon get() = when (this) {
@@ -170,6 +174,8 @@ internal val DeviceAction.icon get() = when (this) {
     DeviceAction.RESTART -> Icons.Outlined.RestartAlt
     DeviceAction.SHUTDOWN, DeviceAction.POWER_MENU -> Icons.Outlined.PowerSettingsNew
     DeviceAction.SCHEDULE_SHUTDOWN, DeviceAction.CANCEL_SHUTDOWN -> Icons.Outlined.Schedule
+    DeviceAction.PRIVACY_ON -> Icons.Outlined.VisibilityOff
+    DeviceAction.PRIVACY_OFF -> Icons.Outlined.Visibility
 }
 
 private val DeviceAction.destructive get() = this == DeviceAction.RESTART || this == DeviceAction.SHUTDOWN
@@ -444,6 +450,26 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val isUuHome = settings.homeUiStyle == SessionUiStyle.UU
     val selectedDevice = if (selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
 
+    fun togglePersistentPrivacy(device: SavedDevice, on: Boolean) {
+        if (app.controller !== client) return
+        val name = listOf(device.title(), Code.format(device.code)).filter { it.isNotBlank() }.joinToString(" · ")
+        scope.launch {
+            val problem = client.deviceAction(
+                device,
+                if (on) DeviceAction.PRIVACY_ON else DeviceAction.PRIVACY_OFF,
+            )
+            if (app.controller !== client) return@launch
+            if (problem == null) {
+                app.devices.setPersistentPrivacy(device.id, on)
+                snackbar.showSnackbar(ctx.getString(if (on) R.string.device_privacy_on else R.string.device_privacy_off, name))
+            } else if (problem.kind == "pairingRequired" && app.session.value == null) {
+                askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY)
+            } else {
+                snackbar.showSnackbar("$name · " + Messages.problem(ctx, problem))
+            }
+        }
+    }
+
     AnimatedContent(
         targetState = selectedDevice,
         contentKey = { it?.id },
@@ -474,6 +500,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             onAction = { confirming = detailDevice to it },
             onConnect = { mode -> openDevice(detailDevice, mode) },
             onCancel = { cancel(detailDevice.code) },
+            onPersistentPrivacy = { togglePersistentPrivacy(detailDevice, it) },
             onAutoPrivacy = { app.devices.setAutoPrivacy(detailDevice.id, it) },
             onAutoHostMute = { app.devices.setAutoHostMute(detailDevice.id, it) },
             onRename = { renaming = detailDevice },
@@ -746,6 +773,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     onConnect = { mode -> openDevice(d, mode) },
                     onQuick = { selectedDeviceId = d.id },
                     onAction = { confirming = d to it },
+                    onPersistentPrivacy = { togglePersistentPrivacy(d, it) },
                     onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
                     onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
                     onCancel = { cancel(d.code) },
@@ -815,7 +843,10 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             DeviceAction.SHUTDOWN -> R.string.device_shutdown_confirm
             DeviceAction.POWER_MENU -> R.string.device_power_menu_confirm
             DeviceAction.CANCEL_SHUTDOWN -> R.string.shutdown_cancel_confirm
-            DeviceAction.SCHEDULE_SHUTDOWN -> null
+            DeviceAction.SCHEDULE_SHUTDOWN,
+            DeviceAction.PRIVACY_ON,
+            DeviceAction.PRIVACY_OFF,
+            -> null
         }
         if (message == null) {
             ShutdownDialog(
@@ -1239,6 +1270,7 @@ private fun DeviceRow(
     onConnect: (Mode?) -> Unit,
     onQuick: () -> Unit,
     onAction: (DeviceAction) -> Unit,
+    onPersistentPrivacy: (Boolean) -> Unit,
     onAutoPrivacy: (Boolean) -> Unit,
     onAutoHostMute: (Boolean) -> Unit,
     onCancel: () -> Unit,
@@ -1335,6 +1367,20 @@ private fun DeviceRow(
                     }
                     if (os.isComputer) HorizontalDivider()
                     if (os == OsKind.WINDOWS || os == OsKind.MAC) {
+                        val canTogglePrivacy = online != false && !actionPending
+                        DropdownMenuItem(
+                            modifier = Modifier.semantics { toggleableState = ToggleableState(d.persistentPrivacy) },
+                            text = { Text(stringResource(R.string.device_persistent_privacy)) },
+                            trailingIcon = {
+                                Switch(
+                                    checked = d.persistentPrivacy,
+                                    onCheckedChange = null,
+                                    enabled = canTogglePrivacy,
+                                )
+                            },
+                            enabled = canTogglePrivacy,
+                            onClick = { menu = false; onPersistentPrivacy(!d.persistentPrivacy) },
+                        )
                         preference(R.string.device_auto_privacy, d.autoPrivacy, onAutoPrivacy)
                     }
                     if (os.isComputer) preference(R.string.device_auto_host_mute, d.autoHostMute, onAutoHostMute)

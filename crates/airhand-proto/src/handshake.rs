@@ -298,6 +298,8 @@ pub enum DeviceAction {
     PowerMenu,
     ScheduleShutdown(ShutdownMinutes),
     CancelShutdown,
+    PrivacyOn,
+    PrivacyOff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -335,6 +337,8 @@ impl<C> Encode<C> for DeviceAction {
             Self::PowerMenu => e.u8(3)?,
             Self::ScheduleShutdown(delay) => e.array(2)?.u8(4)?.u16(delay.get())?,
             Self::CancelShutdown => e.u8(5)?,
+            Self::PrivacyOn => e.u8(6)?,
+            Self::PrivacyOff => e.u8(7)?,
         };
         Ok(())
     }
@@ -356,6 +360,8 @@ impl<'b, C> Decode<'b, C> for DeviceAction {
             2 => Ok(Self::Shutdown),
             3 => Ok(Self::PowerMenu),
             5 => Ok(Self::CancelShutdown),
+            6 => Ok(Self::PrivacyOn),
+            7 => Ok(Self::PrivacyOff),
             _ => Err(Error::message("unknown device action")),
         }
     }

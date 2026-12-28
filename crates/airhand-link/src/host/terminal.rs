@@ -48,7 +48,7 @@ const FULL_RETRY: Duration = Duration::from_millis(20);
 /// 平台开终端用的（桌面版：伪终端 + 登录的用户的 shell）
 pub trait Shells: Send + Sync + 'static {
     /// 在已配对的终端会话里查询或启动本机登记的应用，不开 shell。
-    fn quick_apps(&self, _launch: Option<String>) -> Option<Vec<(String, String, String)>> {
+    fn quick_apps(&self, _launch: Option<String>, _large_icons: bool) -> Option<Vec<(String, String, String)>> {
         None
     }
 
@@ -620,19 +620,21 @@ impl SessionTerms {
                 }
             }
             TermRequest::DetachAll => self.detach_all(),
-            TermRequest::QuickApps { launch } => {
+            TermRequest::QuickApps { launch, large_icons } => {
+                let large = launch.is_none() && large_icons == Some(true);
                 if self.epoch != self.host.epoch.load(Ordering::SeqCst) {
                     return;
                 }
                 let shells = self.host.shells.clone();
-                let result = tokio::task::spawn_blocking(move || shells.quick_apps(launch))
+                let result = tokio::task::spawn_blocking(move || shells.quick_apps(launch, large))
                     .await
                     .ok()
                     .flatten();
                 let ok = result.is_some();
-                // 控制消息上限为 64 KiB。每个应用最多 7 KiB（含 PNG）。
+                // 控制消息上限 64 KiB。大图最多 24 KiB，小图最多 6400 字节。
+                let batch = if large { 2 } else { 8 };
                 let apps = result.unwrap_or_default();
-                for chunk in apps.chunks(8).chain(std::iter::once(&[][..])) {
+                for chunk in apps.chunks(batch).chain(std::iter::once(&[][..])) {
                     let msg = HostMsg::Terminal(Some(TermEvent::QuickApps {
                         apps: chunk.to_vec(),
                         done: chunk.is_empty(),
@@ -1036,10 +1038,10 @@ mod tests {
             fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
                 panic!("unexpected shell");
             }
-            fn quick_apps(&self, launch: Option<String>) -> Option<Vec<(String, String, String)>> {
+            fn quick_apps(&self, launch: Option<String>, large: bool) -> Option<Vec<(String, String, String)>> {
                 match launch.as_deref() {
                     None => Some((0..9).map(|i| {
-                        (format!("{i:064x}"), "a".repeat(512), "b".repeat(6400))
+                        (format!("{i:064x}"), "a".repeat(512), "b".repeat(if large { 24 * 1024 } else { 6400 }))
                     }).collect()),
                     Some("known") => Some(vec![]),
                     _ => None,
@@ -1049,7 +1051,7 @@ mod tests {
         let host = TermHost::new(Arc::new(Catalog));
         let (out, mut rx, _bulk) = queue::channel();
         let mut terms = host.session(KEY, 1, out);
-        terms.handle(TermRequest::QuickApps { launch: None }).await;
+        terms.handle(TermRequest::QuickApps { launch: None, large_icons: None }).await;
         let mut counts = Vec::new();
         for msg in events(&mut rx) {
             let TermEvent::QuickApps { apps, done, ok } = msg else { panic!() };
@@ -1057,8 +1059,16 @@ mod tests {
             counts.push((apps.len(), done));
         }
         assert_eq!(counts, [(8, false), (1, false), (0, true)]);
+        terms.handle(TermRequest::QuickApps { launch: None, large_icons: Some(true) }).await;
+        let mut sizes = Vec::new();
+        for msg in events(&mut rx) {
+            let TermEvent::QuickApps { apps, done, ok } = msg else { panic!() };
+            assert!(ok && apps.iter().all(|a| a.2.len() == 24 * 1024));
+            sizes.push((apps.len(), done));
+        }
+        assert_eq!(sizes, [(2,false),(2,false),(2,false),(2,false),(1,false),(0,true)]);
         for (id, ok) in [("known", true), ("unknown", false)] {
-            terms.handle(TermRequest::QuickApps { launch: Some(id.into()) }).await;
+            terms.handle(TermRequest::QuickApps { launch: Some(id.into()), large_icons: None }).await;
             assert_eq!(events(&mut rx), [TermEvent::QuickApps { apps: vec![], done: true, ok }]);
         }
     }

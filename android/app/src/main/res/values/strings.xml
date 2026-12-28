@@ -79,6 +79,11 @@
     <string name="device_waiting">Offline · connects automatically when it\'s back</string>
     <string name="device_waiting_tv">Offline · connects automatically when it\'s back (press again to cancel)</string>
     <string name="device_rename">Rename</string>
+    <string name="device_persistent_privacy">Privacy</string>
+    <string name="device_privacy_on">%1$s · Privacy enabled</string>
+    <string name="device_privacy_off">%1$s · Privacy disabled</string>
+    <string name="action_privacy_on">Enable privacy</string>
+    <string name="action_privacy_off">Disable privacy</string>
     <string name="device_auto_privacy">Start privacy mode when connecting</string>
     <string name="device_auto_host_mute">Mute host speakers when connecting</string>
     <string name="copy_code">Copy control code</string>

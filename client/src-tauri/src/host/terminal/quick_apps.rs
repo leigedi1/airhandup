@@ -16,7 +16,12 @@ use windows::core::Interface;
 type Apps = Vec<(String, String, String)>;
 const LIMIT: u64 = 12 * 1024 * 1024;
 
-pub fn request(launch: Option<String>) -> Option<Apps> {
+const SMALL_ICON: usize = 6400;
+const LARGE_ICON: usize = 24 * 1024;
+// 留出 1500 个 ID 和转义后的名称，避免辅助进程的 JSON 被 LIMIT 截断。
+const ICON_BUDGET: usize = LIMIT as usize - 1500 * 3200;
+
+pub fn request(launch: Option<String>, large_icons: bool) -> Option<Apps> {
     static BUSY: Mutex<()> = Mutex::new(());
     let _guard = BUSY.try_lock().ok()?;
     if !super::allowed() || !desktop::user_desktop() || launch.as_ref().is_some_and(|id| !valid(id))
@@ -24,17 +29,19 @@ pub fn request(launch: Option<String>) -> Option<Apps> {
         return None;
     }
     if !crate::winsvc::is_agent() {
-        return enumerate(launch.as_deref());
+        return enumerate(launch.as_deref(), large_icons);
     }
     let token = user_process::user_token().ok()?;
     let mut child = user_process::launch(&token, "--quick-apps").ok()?;
-    serde_json::to_writer(&mut child.input, &launch).ok()?;
+    serde_json::to_writer(&mut child.input, &(launch, large_icons)).ok()?;
     drop(child.input);
     let apps: Apps = serde_json::from_reader(child.output.take(LIMIT)).ok()?;
     if apps.len() > 1500
-        || apps
-            .iter()
-            .any(|(id, name, icon)| !valid(id) || name.len() > 512 || icon.len() > 6400)
+        || apps.iter().any(|(id, name, icon)| {
+            !valid(id)
+                || name.len() > 512
+                || icon.len() > if large_icons { LARGE_ICON } else { SMALL_ICON }
+        })
     {
         return None;
     }
@@ -46,11 +53,12 @@ fn valid(id: &str) -> bool {
 }
 
 pub fn helper_main() -> i32 {
-    let Ok(launch) = serde_json::from_reader::<_, Option<String>>(std::io::stdin().take(128))
+    let Ok((launch, large_icons)) =
+        serde_json::from_reader::<_, (Option<String>, bool)>(std::io::stdin().take(128))
     else {
         return 1;
     };
-    let Some(apps) = enumerate(launch.as_deref()) else {
+    let Some(apps) = enumerate(launch.as_deref(), large_icons) else {
         return 1;
     };
     let mut out = std::io::stdout().lock();
@@ -70,33 +78,56 @@ fn name_of(item: &IShellItem, kind: SIGDN) -> Option<String> {
     }
 }
 
-// Request only a small shell icon. Always delete the caller-owned bitmap.
-fn icon(item: &IShellItem) -> Option<String> {
+fn icon(item: &IShellItem, large: bool, remaining: usize) -> Option<String> {
+    if remaining == 0 {
+        return None;
+    }
     let factory: IShellItemImageFactory = item.cast().ok()?;
-    let mut pixels = [0u8; 32 * 32 * 4];
+    let sizes: &[i32] = if large { &[128, 96, 64, 32] } else { &[32] };
+    let limit = remaining.min(if large { LARGE_ICON } else { SMALL_ICON });
+    sizes
+        .iter()
+        .find_map(|&edge| shell_icon(&factory, edge).filter(|data| data.len() <= limit))
+}
+
+fn shell_icon(factory: &IShellItemImageFactory, edge: i32) -> Option<String> {
+    let mut pixels = vec![0u8; (edge * edge * 4) as usize];
     unsafe {
         let bitmap = factory
-            .GetImage(SIZE { cx: 32, cy: 32 }, SIIGBF_ICONONLY)
+            .GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_ICONONLY)
             .ok()?;
+        // Shell 可能只提供小尺寸图片。不要把 DIB 的宽高写成更大的请求值。
+        let mut actual = BITMAP::default();
+        if GetObjectW(
+            bitmap.into(),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some((&mut actual as *mut BITMAP).cast()),
+        ) == 0
+            || actual.bmWidth != edge
+            || actual.bmHeight != edge
+        {
+            let _ = DeleteObject(bitmap.into());
+            return None;
+        }
         let dc = CreateCompatibleDC(None);
         let mut info = BITMAPINFO::default();
         info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = 32;
-        info.bmiHeader.biHeight = -32;
+        info.bmiHeader.biWidth = edge;
+        info.bmiHeader.biHeight = -edge;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         let rows = GetDIBits(
             dc,
             bitmap,
             0,
-            32,
+            edge as u32,
             Some(pixels.as_mut_ptr().cast()),
             &mut info,
             DIB_RGB_COLORS,
         );
         let _ = DeleteDC(dc);
         let _ = DeleteObject(bitmap.into());
-        if rows != 32 {
+        if rows != edge {
             return None;
         }
     }
@@ -108,7 +139,7 @@ fn icon(item: &IShellItem) -> Option<String> {
     }
     let mut bytes = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut bytes, 32, 32);
+        let mut encoder = png::Encoder::new(&mut bytes, edge as u32, edge as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder
@@ -117,10 +148,10 @@ fn icon(item: &IShellItem) -> Option<String> {
             .write_image_data(&pixels)
             .ok()?;
     }
-    Some(base64::engine::general_purpose::STANDARD.encode(bytes)).filter(|s| s.len() <= 6400)
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-fn enumerate(launch: Option<&str>) -> Option<Apps> {
+fn enumerate(launch: Option<&str>, large_icons: bool) -> Option<Apps> {
     if !desktop::user_desktop() {
         return None;
     }
@@ -137,6 +168,7 @@ fn enumerate(launch: Option<&str>) -> Option<Apps> {
             SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None).ok()?;
         let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems).ok()?;
         let mut apps = Vec::new();
+        let mut remaining = ICON_BUDGET;
         let mut seen = std::collections::HashSet::new();
         loop {
             let mut one = [None];
@@ -169,7 +201,9 @@ fn enumerate(launch: Option<&str>) -> Option<Apps> {
                 continue;
             }
             if let Some(name) = name_of(&item, SIGDN_NORMALDISPLAY).filter(|s| s.len() <= 512) {
-                apps.push((id, name, icon(&item).unwrap_or_default()));
+                let data = icon(&item, large_icons, remaining).unwrap_or_default();
+                remaining -= data.len();
+                apps.push((id, name, data));
                 if apps.len() >= 1500 {
                     break;
                 }
@@ -181,4 +215,30 @@ fn enumerate(launch: Option<&str>) -> Option<Apps> {
         apps.sort_by_cached_key(|a| a.1.to_lowercase());
         Some(apps)
     }
+}
+
+#[test]
+#[ignore = "reads the signed-in user's Windows AppsFolder"]
+fn catalog_icon_sizes() {
+    let filter = std::env::var("AIRHAND_TEST_ICON_NAMES").unwrap_or_default();
+    let apps = enumerate(None, true).unwrap();
+    assert!(serde_json::to_vec(&apps).unwrap().len() < LIMIT as usize);
+    let mut counts = std::collections::BTreeMap::new();
+    for (_, name, data) in apps {
+        assert!(data.len() <= LARGE_ICON);
+        let edge = if data.is_empty() {
+            0
+        } else {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&data).unwrap();
+            let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+            assert_eq!(bytes[16..20], bytes[20..24]);
+            assert!([32, 64, 96, 128].contains(&width));
+            width
+        };
+        if filter.split('|').any(|n| !n.is_empty() && name.to_lowercase().contains(&n.to_lowercase())) {
+            println!("{name}: {edge}px");
+        }
+        *counts.entry(edge).or_insert(0usize) += 1;
+    }
+    println!("Icon counts by size: {counts:?}");
 }

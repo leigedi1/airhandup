@@ -192,6 +192,14 @@ fn signal_and_handshake_layout() {
         SessionMode::DeviceAction(DeviceAction::CancelShutdown),
         "820505",
     );
+    golden(
+        SessionMode::DeviceAction(DeviceAction::PrivacyOn),
+        "820506",
+    );
+    golden(
+        SessionMode::DeviceAction(DeviceAction::PrivacyOff),
+        "820507",
+    );
     for invalid in [
         &[0x82, 5, 0x82, 4, 0][..],
         &[0x82, 5, 0x82, 4, 0x19, 5, 0xa1], // 1441 分钟
