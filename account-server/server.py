@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from security import digest
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -55,6 +56,7 @@ _db_lock = threading.RLock()
 _limits = RateLimits()
 _hash_slots = threading.BoundedSemaphore(2)
 _sync_slots = threading.BoundedSemaphore(2)
+_file_slots = threading.BoundedSemaphore(3)
 _code_key = secrets.token_bytes(32)
 _DUMMY_SALT = secrets.token_bytes(16)
 _DUMMY_HASH = secrets.token_bytes(32)
@@ -148,6 +150,11 @@ def init_db() -> None:
         for col in ("timer_key", "timer_session"):
             if col not in cols:
                 DB.execute(f"ALTER TABLE devices ADD COLUMN {col} TEXT")
+        DB.execute("""CREATE TEMP TABLE IF NOT EXISTS file_presence (
+            session TEXT PRIMARY KEY, uid INTEGER, fingerprint TEXT, offer TEXT, expires INTEGER
+        )""")
+        DB.execute("CREATE INDEX IF NOT EXISTS file_expiry ON file_presence(expires)")
+        DB.execute("CREATE INDEX IF NOT EXISTS file_account ON file_presence(uid, expires)")
         DB.execute("""CREATE TEMP TABLE IF NOT EXISTS timer_requests (
             user_id INTEGER, server TEXT, code TEXT, host_key TEXT, controller_key TEXT,
             minutes INTEGER, host_session TEXT, phone_session TEXT, expires INTEGER,
@@ -360,6 +367,28 @@ def list_devices(user_id: int) -> list[dict[str, Any]]:
     ]
 
 
+def file_offer(obj):
+    """Accept only a public UDP endpoint, ephemeral QUIC pin and LocalSend identity."""
+    if not isinstance(obj, dict) or set(obj) != {"addr", "cert", "name", "fingerprint"}:
+        raise ValueError()
+    name, addr, cert, fp = (obj[k] for k in ("name", "addr", "cert", "fingerprint"))
+    if (not isinstance(addr, str) or len(addr) > 64 or "%" in addr
+            or not isinstance(cert, list) or len(cert) != 32
+            or not all(type(n) is int and 0 <= n <= 255 for n in cert)
+            or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64
+            or len(name) > 64 or not name.isprintable()
+            or not isinstance(fp, str) or not re.fullmatch("[A-F0-9]{64}", fp)):
+        raise ValueError()
+    host, port = addr.rsplit(":", 1)
+    ip = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+    if (not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback
+            or ip.is_link_local or getattr(ip, "ipv4_mapped", None)
+            or not re.fullmatch("[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535
+            or host != (f"[{ip}]" if ip.version == 6 else str(ip))):
+        raise ValueError()
+    return dict(name=name.strip(), addr=addr, cert=cert, fingerprint=fp)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Airhandup"
     sys_version = ""
@@ -406,12 +435,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         auth = path in BIOMETRIC_PATHS or path in ("/api/auth/login", "/api/auth/register", "/api/auth/reset-password",
                         "/api/account/password", "/api/account/email")
+        files = path == "/api/localsendup"
         devices = path in ("/api/devices/sync", "/api/devices", "/api/timer/prepare", "/api/timer/consume")
-        if auth or devices or path == "/api/auth/send-code":
-            limit = 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
+        if files or auth or devices or path == "/api/auth/send-code":
+            limit = 120 if files else 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
             if not _limits.allow((path, ip), limit):
                 return self._json(429, {"error": "请求过于频繁，请稍后重试"})
-        slots = _hash_slots if auth else _sync_slots if devices else None
+        slots = _file_slots if files else _hash_slots if auth else _sync_slots if devices else None
         if slots and not slots.acquire(blocking=False):
             return self._json(429, {"error": "服务繁忙，请稍后重试"})
         try:
@@ -601,7 +631,44 @@ class Handler(BaseHTTPRequestHandler):
                       key, minutes, now, now, now)).rowcount == 1
         return self._json(200, {"accepted": accepted})
 
+    def _file_presence(self, body):
+        # Older clients can keep their legacy session. File offers require signed requests.
+        user = self._user() if self.proof else None
+        if not user:
+            return self._json(401, {"error": "login required"})
+        sid, uid = hash_token(self._bearer()), user["id"]
+        if not _limits.allow(("file_session", sid), 24):
+            return self._json(429, {"error": "too many requests"})
+        if set(body) != {"offer"}:
+            return self._json(400, {"error": "invalid request"})
+        offer = body["offer"]
+        if offer is not None:
+            try:
+                offer = file_offer(offer)
+            except (TypeError, ValueError, KeyError):
+                return self._json(400, {"error": "invalid offer"})
+        now = int(time.time())
+        peers = []
+        with _db_lock, DB:
+            DB.execute("DELETE FROM file_presence WHERE expires <= ? OR session = ?", (now, sid))
+            if offer:
+                # Never publish a session revoked between authentication and this transaction.
+                fp = offer["fingerprint"]
+                inserted = DB.execute("""INSERT INTO file_presence
+                    SELECT token_hash, user_id, ?, ?, ? FROM sessions
+                    WHERE token_hash=? AND user_id=? AND proof_key=? AND expires_at>?""",
+                    (fp, json.dumps(offer), now + 24, sid, uid, self.proof, now)).rowcount
+                peers = [json.loads(row[0]) for row in DB.execute("""
+                    SELECT p.offer FROM file_presence p JOIN sessions s ON p.session=s.token_hash
+                    WHERE p.uid=? AND s.user_id=? AND s.expires_at>? AND p.fingerprint<>?
+                    ORDER BY p.expires DESC, p.rowid DESC LIMIT 16""", (uid, uid, now, fp))]
+        if offer and inserted != 1:
+            return self._json(401, {"error": "login required"})
+        return self._json(200, {"peers": peers, "account": uid})
+
     def _post(self, path, body) -> None:
+        if path == "/api/localsendup":
+            return self._file_presence(body)
         if path in ("/api/timer/prepare", "/api/timer/consume"):
             return self._timer(path, body)
         if path in BIOMETRIC_PATHS:

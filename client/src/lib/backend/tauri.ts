@@ -33,6 +33,9 @@ function unlistenLater(p: Promise<UnlistenFn>): () => void {
 function windowFrame(): WindowFrame {
   const w = getCurrentWindow();
   void reportFirstPaint(w).catch((e) => console.warn("can't report the first paint", e));
+  const background = () => w.label === "main" && /Windows/i.test(navigator.userAgent)
+    ? invoke<boolean>("localsendup_background").catch(() => false)
+    : Promise.resolve(false);
   return {
     visibilityWindow: async (label) => label ? TauriWindow.getByLabel(label) : w,
     monitorSize: async () => {
@@ -45,11 +48,14 @@ function windowFrame(): WindowFrame {
     isMaximized: () => w.isMaximized(),
     onResized: (cb) => unlistenLater(w.onResized(() => cb())),
     close: () => w.close(),
-    destroy: () => w.destroy(),
+    destroy: async () => { if (!(await background())) await w.destroy(); },
     onCloseRequested: (cb) =>
       unlistenLater(
-        w.onCloseRequested((e) => {
-          if (cb()) return;
+        w.onCloseRequested(async (e) => {
+          if (cb()) {
+            if (await background()) e.preventDefault();
+            return;
+          }
           e.preventDefault();
           // 例如在任务栏上关闭最小化的窗口：先把窗口拿出来，用户才看得到询问
           void w.unminimize().then(() => w.setFocus());

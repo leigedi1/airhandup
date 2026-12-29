@@ -18,6 +18,7 @@
 //! 画面由被控端改回中转、编一个关键帧。之后被控端再发一轮候选地址，通了就接着用。
 
 pub mod controller;
+pub mod localsendup;
 pub mod host;
 mod interfaces;
 pub mod select;

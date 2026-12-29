@@ -341,6 +341,8 @@ export function allowClose(): boolean {
 /** 用户确认之后关闭窗口 */
 export async function closeWindow() {
   store.setConfirm(null);
+  // A file transfer may keep the webview alive after the user confirms disconnect.
+  for (const session of store.get().sessions) store.remove(session.id);
   await preferencesSaved();
   await api.frame?.destroy();
 }

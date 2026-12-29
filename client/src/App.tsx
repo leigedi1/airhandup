@@ -9,7 +9,7 @@ import { SettingsView } from "./components/SettingsView";
 import { TitleBar } from "./components/TitleBar";
 import { WallpaperProvider } from "./components/Wallpaper";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
-import { initAccount, useAccount } from "./lib/account";
+import { initAccount, useAccount, startFileLink } from "./lib/account";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast, syncAccountDevices } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
@@ -77,6 +77,7 @@ function useDeviceSync() {
 
 function Main() {
   useDeviceSync();
+  useEffect(startFileLink, []);
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);

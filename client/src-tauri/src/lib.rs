@@ -24,6 +24,9 @@ mod awdl;
 mod clipboard;
 mod clipfiles;
 mod config;
+#[cfg(windows)]
+mod localsendup;
+
 mod console;
 mod devices;
 #[cfg(test)]
@@ -1118,6 +1121,45 @@ fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
     do_action(&app, action);
 }
 
+// Only the bundled main page can drive the local companion. Neither the executable
+// nor the download URL comes from IPC.
+#[tauri::command]
+async fn localsendup_poll(
+    window: tauri::WebviewWindow,
+    report: serde_json::Value,
+) -> serde_json::Value {
+    #[cfg(windows)]
+    if window.label() == CONSOLE && console::is_console_page(window.as_ref()) {
+        return localsendup::poll(report);
+    }
+    #[cfg(not(windows))]
+    let _ = (window, report);
+    serde_json::Value::Null
+}
+
+#[tauri::command]
+async fn localsendup_launch(window: tauri::WebviewWindow) -> &'static str {
+    if window.label() != CONSOLE || !console::is_console_page(window.as_ref()) {
+        return "unavailable";
+    }
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(localsendup::launch)
+        .await
+        .unwrap_or("failed");
+    #[cfg(not(windows))]
+    "unavailable"
+}
+
+#[tauri::command]
+async fn localsendup_background(window: tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if window.label() == CONSOLE && localsendup::active() {
+        return window.hide().is_ok();
+    }
+    let _ = window;
+    false
+}
+
 /// 控制台和控制端服务之间的 WebSocket 地址：会话、画面、声音都走它，不走 Tauri 的 IPC（见 [`console`]）
 #[tauri::command]
 async fn console_url(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, Problem> {
@@ -1363,6 +1405,9 @@ pub fn run() {
             play_remote_sound: AtomicBool::new(config::settings().play_remote_sound),
         })
         .invoke_handler(tauri::generate_handler![
+            localsendup_poll,
+            localsendup_launch,
+            localsendup_background,
             console_url,
             set_language,
             set_theme,
@@ -1401,6 +1446,14 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(windows)]
             app.wry_plugin(fullscreen::SeparateFullscreen);
+            #[cfg(windows)]
+            let companion_app = app.handle().clone();
+            #[cfg(windows)]
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = localsendup::start(companion_app).await {
+                    tracing::warn!("localsendup unavailable: {e}");
+                }
+            });
             let handle = app.handle().clone();
             // macOS：第一次从"应用程序"文件夹运行（在 login_item_startup 记下 autostart 之前看）
             #[cfg(target_os = "macos")]

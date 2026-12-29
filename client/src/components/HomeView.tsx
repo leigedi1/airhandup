@@ -25,6 +25,7 @@ import { problemText } from "../lib/messages";
 import { matchPreset, PRESETS, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, selectedRelay, store, useStore, type Draft } from "../lib/store";
+import { FileTransfer } from "./FileTransfer";
 import { ConnectCard } from "./ConnectCard";
 import {
   IconAndroid,
@@ -291,6 +292,7 @@ export function HomeView() {
         )}
 
         <div className="uu-sidebar-foot">
+          <FileTransfer />
           <button
             type="button"
             className="uu-settings-link"

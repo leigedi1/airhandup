@@ -30,6 +30,7 @@ function PasswordHints({ value }: { value: string }) {
 
 export function AccountModal() {
   const open = useAccount((s) => s.modalOpen);
+  const fileLoginTab = useAccount((s) => s.fileLoginTab);
   const user = useAccount((s) => s.user);
   const smtp = useAccount((s) => s.smtpConfigured);
 
@@ -54,13 +55,14 @@ export function AccountModal() {
       setTab("login");
       return;
     }
+    setTab(fileLoginTab ?? "login");
     setMsg(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") accountStore.closeModal();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, fileLoginTab]);
 
   useEffect(() => {
     if (cooldown <= 0) return;

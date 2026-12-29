@@ -68,6 +68,7 @@ fn incoming(
         kick,
         direct: None,
         file_limit: host.file_limit,
+        takeover: tokio::sync::broadcast::channel(1).0,
     };
     (inc, kick_tx)
 }
@@ -2680,4 +2681,51 @@ async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
     let frames = *frames.borrow();
     assert!(frames > 100, "{frames}");
     drop(svc);
+}
+
+#[tokio::test]
+async fn localsendup_transfer_survives_relay_shutdown() {
+    use airhand_link::direct::localsendup::Hub;
+
+    let (endpoint, _) = test_endpoint();
+    let cfg = LinkConfig::new(endpoint.local_addr().unwrap().to_string(), "", "test", "test").unwrap();
+    let broker = Broker::new(test_config(None)).unwrap();
+    let server = endpoint.clone();
+    let accept = tokio::spawn(async move {
+        while let Some(incoming) = server.accept().await {
+            tokio::spawn(broker.clone().handle_incoming(incoming));
+        }
+    });
+    let a = Hub::open(&cfg, "a".into(), "A".repeat(64), 53317).await.unwrap();
+    let b = Hub::open(&cfg, "b".into(), "B".repeat(64), 53317).await.unwrap();
+
+    // Observe is complete. No broker is available even during the punch.
+    endpoint.close(0u32.into(), b"test shutdown");
+    accept.await.unwrap();
+    let (caller, listener) = if a.offer.cert < b.offer.cert { (&a, &b) } else { (&b, &a) };
+    for _ in 0..2 {
+        let (dialed, accepted) = tokio::join!(caller.punch(listener.offer.clone()), async {
+            tokio::select! {
+                result = listener.accept() => result,
+                _ = listener.punch(caller.offer.clone()) => panic!("no incoming connection"),
+            }
+        });
+        let (tx, rx) = (dialed.unwrap(), accepted.unwrap());
+        assert_eq!(Hub::identity(&tx), Some(listener.offer.cert));
+        assert_eq!(Hub::identity(&rx), Some(caller.offer.cert));
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(2 * 1024 * 1024).collect();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let ((), received) = tokio::join!(async {
+                let (mut writer, _reply) = tx.open_bi().await.unwrap();
+                writer.write_all(&bytes).await.unwrap();
+                writer.finish().unwrap();
+            }, async {
+                let (_reply, mut reader) = rx.accept_bi().await.unwrap();
+                reader.read_to_end(bytes.len()).await.unwrap()
+            });
+            assert_eq!(received, bytes);
+        }).await.unwrap();
+        tx.close(0u32.into(), b"reconnect");
+        rx.closed().await;
+    }
 }

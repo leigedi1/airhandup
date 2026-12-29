@@ -120,6 +120,16 @@ export default {
   "host.windowsToGo": "本机被标记成了 Windows To Go，用不了硬件编码，远程画面帧率低。不是从 U 盘启动的话：把注册表 HKLM\\SYSTEM\\CurrentControlSet\\Control 的 PortableOperatingSystem 改成 0，再重启。",
 
   // 设置
+  "fileTransfer.online": "在线",
+  "fileTransfer.connecting": "连接中",
+  "fileTransfer.punching": "打洞中",
+  "fileTransfer.direct": "已直连",
+  "fileTransfer.retrying": "重连中",
+  "fileTransfer.failedPunch": "打洞失败",
+  "fileTransfer.title": "文件传输",
+  "fileTransfer.missing": "请先下载安装 localsendup。下载地址暂未开放。",
+  "fileTransfer.failed": "无法启动 localsendup，请检查安装目录。",
+  "fileTransfer.close": "知道了",
   "settings.title": "设置",
   "settings.back": "返回",
   "settings.general": "通用",

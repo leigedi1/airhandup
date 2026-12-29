@@ -77,6 +77,54 @@ class AccountTests(unittest.TestCase):
         info = {"username": self.username, "password": self.password}
         return self.send(self.request("/api/auth/register", info, signed=signed))["token"]
 
+    def test_localsendup_isolation(self):
+        a = self.register()
+        b = self.send(self.request("/api/auth/login", {"account": self.username, "password": self.password}))["token"]
+        original = self.username
+        self.username = uuid.uuid4().hex
+        other = self.register()
+        self.username = original
+        def send(token, code, status=200, **kwargs):
+            offer = dict(name="PC", addr="8.8.8.8:4321", cert=[code]*32, fingerprint=f"{code:064X}") if code else None
+            if offer:
+                offer.update(kwargs)
+            return self.send(self.request("/api/localsendup", {"offer": offer}, token), status).get("peers")
+        send("", 1, 401)
+        self.assertEqual(send(a, 1), [])
+        self.assertEqual(send(other, 2), [])
+        self.assertEqual([p["cert"][0] for p in send(b, 3)], [1])
+        send(b, 3, 400, addr="127.0.0.1:3333")
+        send(a, None)
+        self.assertEqual(send(b, 3), [])
+        send(a, 1)
+        self.send(self.request("/api/auth/logout", {}, a))
+        self.assertEqual(send(b, 3), [])
+        c = self.send(self.request("/api/auth/login", {"account": self.username, "password": self.password}))["token"]
+        self.assertEqual([p["cert"][0] for p in send(c, 4)], [3])
+        with self.service._db_lock, self.service.DB:
+            self.service.DB.execute("UPDATE file_presence SET expires=0")
+        self.assertEqual(send(c, 4), [])
+
+    def test_file_presence_requires_signed_session_and_validates_metadata(self):
+        token = self.register(signed=False)
+        path = "/api/localsendup"
+        self.send(self.request(path, {"offer": None}, token, signed=False), 401)
+        offer = dict(name="电脑", addr="[2606:4700:4700::1111]:51000",
+                     cert=[12]*32, fingerprint="A"*64)
+        self.send(self.request(path, {"offer": offer}, token))
+        self.send(self.request(path, {}, token), 400)
+        for patch in [dict(cert=[True]*32), dict(name=" "), dict(name="A\nB"),
+                      dict(file="unexpected"), dict(fingerprint="f"*64),
+                      *(dict(addr=a) for a in ("[8.8.8.8]:5555", "[::1]:53317",
+                         "10.0.0.1:53317", "8.8.8.8:443", "8.8.8.8:65536",
+                         "224.0.0.1:53317", "[::ffff:7f00:1]:5000"))]:
+            self.send(self.request(path, {"offer": {**offer, **patch}}, token), 400)
+        with self.service._db_lock:
+            self.assertEqual(self.service.DB.execute(
+                "SELECT count(*) FROM file_presence WHERE fingerprint=?", (offer["fingerprint"],)
+            ).fetchone()[0], 1)
+        self.send(self.request(path, {"offer": None}, token))
+
     def test_shutdown_timer_grants(self):
         host = self.register()
         uid = self.send(self.request("/api/auth/me", token=host))["user"]["id"]

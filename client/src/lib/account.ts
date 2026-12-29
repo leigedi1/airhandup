@@ -1,6 +1,8 @@
 // 账户系统客户端（登录 / 注册 / 绑定邮箱 / 找回密码 / 云端设备同步）
 // 账户服务器地址通过构建时环境变量 AIRHAND_ACCOUNT_URL（来自 git-ignored .env）注入，不硬编码进仓库。
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { fileHeartbeat, type FileStatus, type FileWork } from "./fileLink.ts";
 import { useSyncExternalStore } from "react";
 import type { SavedDevice } from "./api.ts";
 
@@ -65,6 +67,8 @@ interface AccountState {
   syncing: boolean;
   lastSyncedAt: number | null;
   modalOpen: boolean;
+  fileStatus?: FileStatus | null;
+  fileLoginTab?: "login" | "register";
   wallpapers: Record<string, string>;
   cloudCodes: string[];
 }
@@ -181,7 +185,7 @@ export const accountStore = {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
-  openModal: () => emit({ modalOpen: true }),
+  openModal: () => emit({ modalOpen: true, fileLoginTab: undefined }),
   closeModal: () => emit({ modalOpen: false }),
 };
 
@@ -213,7 +217,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(`${ACCOUNT_URL}${path}`, {
     ...init, headers, redirect: "error", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
-    signal: AbortSignal.timeout(15000),
+    signal: init.signal ?? AbortSignal.timeout(15000),
   });
   const data = (await res.json()) as T & { error?: string };
   if (token && token !== state.token) throw new AccountError("登录状态已改变", 0);
@@ -433,4 +437,43 @@ export async function syncWithAccount(
     emit({ syncing: false });
     throw err;
   }
+}
+
+// Only the main account client holds the installation key and bearer token.
+// Native pipe heartbeats wake a hidden window. No permanent browser timer.
+export function startFileLink() {
+  if (!isTauri() || !/Windows/i.test(navigator.userAgent)) return;
+  const exchange = (report: object) => invoke<FileWork | null>("localsendup_poll", { report });
+  const link = fileHeartbeat({
+    exchange: async (report) => {
+      await restoring;
+      const work = await exchange(report);
+      if (!Object.keys(report).length || "logout" in report) {
+        const status = work?.status ?? null;
+        if (state.fileStatus !== status) emit({ fileStatus: status });
+      }
+      return work;
+    },
+    current: () => state.token && state.user ? { id: state.user.id, username: state.user.username } : null,
+    prompt: (fileLoginTab) => emit({ modalOpen: true, fileLoginTab }),
+    check: async () => (await request<{user: AccountUser}>("/api/auth/me", { signal: AbortSignal.timeout(5000) })).user.id,
+    publish: (offer) => request("/api/localsendup", {
+      method: "POST", body: JSON.stringify({ offer }), signal: AbortSignal.timeout(5000),
+    }),
+  });
+  let token = state.token;
+  const unsubscribe = accountStore.subscribe(() => {
+    if (token === state.token) return;
+    const changed = !!token;
+    token = state.token;
+    if (changed) link.invalidate();
+    void link.tick();
+  });
+  const listener = listen("localsendup-tick", () => { void link.tick(); });
+  void listener.then(() => link.tick()).catch(() => {});
+  return () => {
+    link.dispose();
+    unsubscribe();
+    void listener.then((unlisten) => unlisten()).catch(() => {});
+  };
 }

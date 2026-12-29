@@ -2,6 +2,8 @@
 
 [← 返回 README](../README.zh-CN.md) · [English](deploy.md)
 
+[Windows 与 localsendup 在线直传的升级、验证和回滚](localsendup.zh-CN.md)
+
 ## 中转服务器
 
 服务器监听 **UDP 4433**。首次启动时会在 `docker-compose.yml` 同目录的 `data/` 下生成自签名证书，**请保留这个目录**：客户端靠证书指纹认出服务器，被控端固定的控制码也记在这里的 SQLite 数据库里（`airhand.db`，服务器运行时旁边还有 `-wal`、`-shm` 两个文件）。保存控制码的被控端（有 `config.toml` 的桌面客户端、Android）不管离线多久，都能从这里取回原来的控制码。

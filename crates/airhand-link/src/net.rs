@@ -197,6 +197,7 @@ pub enum ServerState {
 pub type Report = Arc<dyn Fn(ServerState) + Send + Sync>;
 
 pub struct Signal {
+    pub observed: Option<SocketAddr>,
     pub conn: Connection,
     pub send: SendStream,
     pub recv: RecvStream,
@@ -467,6 +468,7 @@ async fn handshake(
         });
     }
     Ok(Signal {
+        observed: resp.observed,
         conn,
         send,
         recv,

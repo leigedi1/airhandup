@@ -618,6 +618,30 @@
   font-weight: 500;
   cursor: pointer;
 }
+.uu-file-state { margin-left: auto; font-size: 11px; color: var(--text-3); }
+.uu-file-state.direct { color: var(--good); }
+.uu-file-state.punching, .uu-file-state.connecting { color: var(--primary); }
+.uu-file-dialog {
+  width: min(340px, 88vw);
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  margin: auto;
+  box-shadow: 0 14px 48px #0002;
+}
+.uu-file-dialog::backdrop { background: #11182750; }
+.uu-file-dialog p { margin: 12px 0 20px; color: var(--text-2); line-height: 1.6; }
+.uu-file-dialog form { text-align: right; }
+.uu-file-dialog button {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 20px;
+  color: var(--on-primary);
+  background: var(--primary);
+  cursor: pointer;
+}
 .uu-settings-link:hover { background: var(--hover); color: var(--text); }
 .uu-dot-badge {
   width: 7px;
