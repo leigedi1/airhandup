@@ -1,4 +1,18 @@
 fn main() {
+    // 与 Vite 构建时读取同一个账户服务地址，服务进程不依赖控制台窗口。
+    println!("cargo:rerun-if-env-changed=AIRHAND_ACCOUNT_URL");
+    println!("cargo:rerun-if-changed=../../.env");
+    let account_url = std::env::var("AIRHAND_ACCOUNT_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("../../.env")
+                .ok()?
+                .lines()
+                .find_map(|s| s.strip_prefix("AIRHAND_ACCOUNT_URL=").map(str::to_owned))
+        })
+        .unwrap_or_default();
+    println!("cargo:rustc-env=AIRHAND_ACCOUNT_URL={}", account_url.trim());
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
     // 延迟加载后程序仍能启动，并自动回退到软件编码。
     let target = std::env::var("TARGET").unwrap_or_default();

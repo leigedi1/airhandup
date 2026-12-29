@@ -816,9 +816,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 errorCode = null
             }
             scope.launch {
-                val problem = client.deviceAction(device, action, minutes)
+                val problem = client.deviceAction(device, action, minutes, app.account)
                 if (app.controller !== client) return@launch
-                if (problem?.kind == "pairingRequired" && action.isPowerAction) {
+                if (problem?.kind == "pairingRequired" && action.requiresPowerPairing) {
                     // 配对走单独的观看会话，成功后也不能自动重发电源操作。
                     if (app.session.value == null) {
                         askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY, forPower = true)

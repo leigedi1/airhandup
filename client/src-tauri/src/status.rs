@@ -38,6 +38,8 @@ pub struct HostStatus {
     pub server: ServerState,
     /// 控制码（已连接时有效）
     pub code: Option<u32>,
+    #[serde(default)]
+    pub host_key: Option<String>,
     /// 正在控制本机的控制端
     pub controllers: Vec<Controller>,
     /// 配对码（6 位数字，见 `airhand_proto::handshake` 的"配对"）。`None`：还不知道（被控端还没启动、托盘还没连上服务里的被控端）
@@ -100,6 +102,7 @@ impl Default for HostStatus {
         Self {
             server: ServerState::Connecting,
             code: None,
+            host_key: None,
             controllers: Vec::new(),
             pairing: None,
             pairing_locked: false,
@@ -170,6 +173,7 @@ pub struct HostView {
     pub server: ServerState,
     /// 控制码（6 位数字，连上服务器时才有）
     pub code: Option<String>,
+    pub host_key: Option<String>,
     pub pairing: Option<String>,
     pub pairing_locked: bool,
     pub paired: usize,
@@ -263,6 +267,7 @@ impl HostView {
             runtime,
             server: h.server.clone(),
             code,
+            host_key: h.host_key.clone(),
             pairing: h.pairing.clone(),
             pairing_locked: h.pairing_locked,
             paired: h.paired,

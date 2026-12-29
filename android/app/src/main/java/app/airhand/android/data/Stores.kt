@@ -96,6 +96,10 @@ enum class WheelMode(val id: String) {
 
 data class GlassStyle(val transparency: Int = 50, val refraction: Int = 65)
 
+enum class MouseControl(val preference: String) {
+    LEFT("showMouseLeft"), RIGHT("showMouseRight"), WHEEL("showMouseWheel"), AUTO_SCROLL("showMouseAutoScroll")
+}
+
 data class Settings(
     /** 主服务器 host:port，共享本机始终用它。 */
     val server: String = BuildConfig.DEFAULT_SERVER.trim(),
@@ -184,6 +188,7 @@ data class Settings(
     val showMouseButtons: Boolean = true,
     val tabletTouchMode: Boolean = false,
     val showVirtualMouse: Boolean = false,
+    val mouseControls: Set<MouseControl> = MouseControl.entries.toSet(),
     val mouseButtonScale: Float = 1.0f,
     val showSelfDevice: Boolean = false,
     val glass: GlassStyle = GlassStyle(),
@@ -249,6 +254,7 @@ data class Settings(
         .put("showMouseButtons", showMouseButtons)
         .put("tabletTouchMode", tabletTouchMode)
         .put("showVirtualMouse", showVirtualMouse)
+        .apply { MouseControl.entries.forEach { put(it.preference, it in mouseControls) } }
         .put("mouseButtonScale", mouseButtonScale.toDouble())
         .put("showSelfDevice", showSelfDevice)
         .put("glassTransparency", glass.transparency)
@@ -328,6 +334,7 @@ data class Settings(
                 showMouseButtons = o.optBoolean("showMouseButtons", d.showMouseButtons),
                 tabletTouchMode = o.optBoolean("tabletTouchMode", d.tabletTouchMode),
                 showVirtualMouse = o.optBoolean("showVirtualMouse", d.showVirtualMouse),
+                mouseControls = MouseControl.entries.filterTo(mutableSetOf()) { o.optBoolean(it.preference, true) },
                 mouseButtonScale = o.optDouble("mouseButtonScale", d.mouseButtonScale.toDouble()).toFloat().coerceIn(0.6f, 1.6f),
                 showSelfDevice = o.optBoolean("showSelfDevice", d.showSelfDevice),
                 glass = GlassStyle(

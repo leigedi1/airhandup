@@ -187,6 +187,18 @@ class ProtocolTest {
     }
 
     @Test
+    fun timersNeverOpenThePairingDesktop() {
+        for (action in listOf(DeviceAction.SCHEDULE_SHUTDOWN, DeviceAction.CANCEL_SHUTDOWN)) {
+            assertTrue(action.isShutdownTimer)
+            assertFalse(action.requiresPowerPairing)
+        }
+        for (action in listOf(DeviceAction.SHUTDOWN, DeviceAction.RESTART)) {
+            assertFalse(action.isShutdownTimer)
+            assertTrue(action.requiresPowerPairing)
+        }
+    }
+
+    @Test
     fun detailPowerActionsRequireAComputerAndValidDelay() {
         for (os in listOf(OsKind.WINDOWS, OsKind.MAC, OsKind.LINUX)) {
             assertEquals(

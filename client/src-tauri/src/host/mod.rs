@@ -153,14 +153,11 @@ pub(crate) fn set_single_controller(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.single_controller = Some(cur));
 }
 
-static HOST_ACCOUNT_ID: std::sync::LazyLock<Mutex<Option<String>>> =
-    std::sync::LazyLock::new(|| Mutex::new(config::settings().account_id.clone()));
+static HOST_ACCOUNT_ID: std::sync::LazyLock<tokio::sync::watch::Sender<Option<String>>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(config::settings().account_id.clone()).0);
 
 pub(crate) fn host_account_id() -> Option<String> {
-    HOST_ACCOUNT_ID
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    HOST_ACCOUNT_ID.borrow().clone()
 }
 
 pub(crate) fn set_account_id(id: Option<String>) {
@@ -168,7 +165,13 @@ pub(crate) fn set_account_id(id: Option<String>) {
     if let Err(e) = config::save_account_id(clean.as_deref()) {
         warn!("can't save host account_id: {e:#}");
     }
-    *HOST_ACCOUNT_ID.lock().unwrap_or_else(|e| e.into_inner()) = clean;
+    HOST_ACCOUNT_ID.send_if_modified(|current| {
+        if *current == clean {
+            return false;
+        }
+        *current = clean;
+        true
+    });
 }
 
 /// 同时控制桌面的会话共用键鼠。只在创建新的一套时读取，不在改设置时插拔设备。

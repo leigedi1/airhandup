@@ -73,6 +73,7 @@ impl DesktopGate {
         let pairing = Pairing::new(Some(saved.pairing), ConfigStore(hub.clone()));
         let state = pairing.state();
         info!(key = %hex(identity.public()), paired = state.paired.len(), "host identity loaded");
+        hub.send_modify(|s| s.host.host_key = Some(hex(identity.public())));
         publish(&hub, &state);
         Arc::new(Self {
             identity,
@@ -102,7 +103,7 @@ impl DesktopGate {
         super::virtual_display::clear_persistent_privacy();
     }
 
-    // 普通连接允许账户设备免配对，电源操作只认本机实际保存的配对记录。
+    // 立即关机、重启仍要求本机配对。定时操作另可使用同账户的单次授权。
     pub(super) fn paired_for_power(&self, key: &PublicKey) -> bool {
         self.pairing.is_known(key)
     }

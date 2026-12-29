@@ -144,6 +144,15 @@ def init_db() -> None:
             DB.execute("ALTER TABLE devices ADD COLUMN wallpaper TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        cols = {col["name"] for col in DB.execute("PRAGMA table_info(devices)")}
+        for col in ("timer_key", "timer_session"):
+            if col not in cols:
+                DB.execute(f"ALTER TABLE devices ADD COLUMN {col} TEXT")
+        DB.execute("""CREATE TEMP TABLE IF NOT EXISTS timer_requests (
+            user_id INTEGER, server TEXT, code TEXT, host_key TEXT, controller_key TEXT,
+            minutes INTEGER, host_session TEXT, phone_session TEXT, expires INTEGER,
+            PRIMARY KEY(user_id, host_key, controller_key)
+        )""")
         if "proof_key" not in {col["name"] for col in DB.execute("PRAGMA table_info(sessions)")}:
             DB.execute("ALTER TABLE sessions ADD COLUMN proof_key TEXT")
         # Codes are keyed to this service process. Never accept codes across a restart.
@@ -397,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         auth = path in BIOMETRIC_PATHS or path in ("/api/auth/login", "/api/auth/register", "/api/auth/reset-password",
                         "/api/account/password", "/api/account/email")
-        devices = path in ("/api/devices/sync", "/api/devices")
+        devices = path in ("/api/devices/sync", "/api/devices", "/api/timer/prepare", "/api/timer/consume")
         if auth or devices or path == "/api/auth/send-code":
             limit = 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
             if not _limits.allow((path, ip), limit):
@@ -550,7 +559,51 @@ class Handler(BaseHTTPRequestHandler):
             DB.execute("DELETE FROM email_codes WHERE email=(SELECT email FROM users WHERE id=?)", (row["user_id"],))
         return self._json(200, {"ok": True})
 
+    def _timer(self, path, body):
+        # 0 只表示取消。授权不能用于立即关机或重启。
+        minutes, key = body.get("minutes"), body.get("controllerKey")
+        if (type(minutes) is not int or not 0 <= minutes <= 1440 or
+                not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key)):
+            return self._json(400, {"error": "定时参数无效"})
+        now = int(time.time())
+        if path == "/api/timer/prepare":
+            user = self._user()
+            if not user or not self.proof:
+                return self._json(401, {"error": "请重新登录"})
+            server, code = str(body.get("server", "")).strip(), str(body.get("code", "")).strip()
+            with _db_lock, DB:
+                DB.execute("DELETE FROM timer_requests WHERE expires <= ?", (now,))
+                row = DB.execute("""
+                    SELECT d.timer_key, d.timer_session FROM devices d
+                    JOIN sessions s ON s.token_hash=d.timer_session AND s.user_id=d.user_id
+                    WHERE d.user_id=? AND d.server=? AND d.code=? AND s.expires_at>?
+                    """, (user["id"], server, code, now)).fetchone()
+                if row:
+                    DB.execute("INSERT OR REPLACE INTO timer_requests VALUES(?,?,?,?,?,?,?,?,?)",
+                               (user["id"], server, code, row["timer_key"], key, minutes,
+                                row["timer_session"], hash_token(self._bearer()), now + 30))
+            if not row:
+                return self._json(404, {"error": "未找到同账户电脑"})
+            return self._json(200, {"hostKey": row["timer_key"]})
+
+        # 仅核销现有授权。被控端提交本机账户和握手验证过的公钥，不返回设备信息。
+        with _db_lock, DB:
+            accepted = DB.execute("""
+                DELETE FROM timer_requests AS r
+                WHERE user_id=? AND host_key=? AND controller_key=? AND minutes=? AND expires>?
+                AND EXISTS (SELECT 1 FROM devices d WHERE d.user_id=r.user_id AND d.server=r.server
+                    AND d.code=r.code AND d.timer_key=r.host_key AND d.timer_session=r.host_session)
+                AND EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash=r.phone_session
+                    AND s.user_id=r.user_id AND s.expires_at>?)
+                AND EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash=r.host_session
+                    AND s.user_id=r.user_id AND s.expires_at>?)
+                """, (str(body.get("accountId", "")), str(body.get("hostKey", "")),
+                      key, minutes, now, now, now)).rowcount == 1
+        return self._json(200, {"accepted": accepted})
+
     def _post(self, path, body) -> None:
+        if path in ("/api/timer/prepare", "/api/timer/consume"):
+            return self._timer(path, body)
         if path in BIOMETRIC_PATHS:
             return self._biometric(path, body)
         if path == "/api/auth/register":
@@ -777,6 +830,12 @@ class Handler(BaseHTTPRequestHandler):
                         """,
                         (user["id"], server, code, name, alias_str, os_name, wallpaper, now),
                     )
+                    # 普通设备列表同步不覆盖电脑自己上报的公钥。
+                    key = item.get("hostKey")
+                    if is_self and self.proof and isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key):
+                        DB.execute("""UPDATE devices SET timer_key=?, timer_session=?
+                                      WHERE user_id=? AND server=? AND code=?""",
+                                   (key, hash_token(self._bearer()), user["id"], server, code))
                 count, total = DB.execute(
                     "SELECT count(*),sum(length(wallpaper)) FROM devices WHERE user_id=?", (user["id"],)
                 ).fetchone()

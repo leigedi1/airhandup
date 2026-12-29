@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.offset
@@ -78,6 +80,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -115,6 +119,7 @@ import app.airhand.android.core.Codec
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Preset
 import app.airhand.android.core.Quality
+import app.airhand.android.data.MouseControl
 import app.airhand.android.data.deviceKey
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -477,6 +482,12 @@ internal fun UuSessionMenu(
                                                 checked = settings.showVirtualMouse,
                                                 onCheckedChange = { on -> app.updateSettings { it.copy(showVirtualMouse = on) } },
                                             )
+                                        }
+                                    }
+                                    HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
+                                    MouseControlOptions(settings.mouseControls) { control, visible ->
+                                        app.updateSettings {
+                                            it.copy(mouseControls = if (visible) it.mouseControls + control else it.mouseControls - control)
                                         }
                                     }
                                     HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(horizontal = 4.dp))
@@ -893,6 +904,56 @@ private enum class AutoScrollDir(val dx: Int, val dy: Int, val arrow: String) {
 }
 
 @Composable
+private fun MouseControlOptions(controls: Set<MouseControl>, onChange: (MouseControl, Boolean) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = Role.Button) { expanded = !expanded }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Mouse, null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.custom_mouse_controls), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+        Text("${controls.size}/${MouseControl.entries.size}", color = UuTextSub, fontSize = 12.sp)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null,
+            modifier = Modifier.rotate(if (expanded) 90f else 0f), tint = UuTextSub)
+    }
+    if (!expanded) return
+    Surface(color = Color(0xFF1E222A), shape = RoundedCornerShape(10.dp)) {
+        Column {
+            MouseControl.entries.forEach { control ->
+                val visible = control in controls
+                val label = when (control) {
+                    MouseControl.LEFT -> R.string.game_mouse_left
+                    MouseControl.RIGHT -> R.string.game_mouse_right
+                    MouseControl.WHEEL -> R.string.mouse_wheel_slider
+                    MouseControl.AUTO_SCROLL -> R.string.mouse_continuous_direction
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(visible, role = Role.Switch) { onChange(control, it) }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when (control) {
+                        MouseControl.LEFT -> UuMouseGlyph(0, Modifier.size(23.dp))
+                        MouseControl.RIGHT -> UuMouseGlyph(1, Modifier.size(23.dp))
+                        MouseControl.AUTO_SCROLL -> UuMouseGlyph(2, Modifier.size(23.dp))
+                        MouseControl.WHEEL -> Box(Modifier.size(23.dp), contentAlignment = Alignment.Center) {
+                            Text("↕", color = UuBlue, fontSize = 17.sp, lineHeight = 20.sp)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(label), color = Color.White, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = visible, onCheckedChange = null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun UuButtonSizeRow(scale: Float, onScale: (Float) -> Unit) {
     Row(
         Modifier
@@ -942,6 +1003,7 @@ internal fun UuMouseControlsOverlay(
     session: RemoteSession,
     view: RemoteView,
     isTablet: Boolean,
+    controls: Set<MouseControl>,
     scale: Float = 1.0f,
 ) {
     val s = scale.coerceIn(0.6f, 1.6f)
@@ -954,16 +1016,16 @@ internal fun UuMouseControlsOverlay(
     val thumbW = (if (isTablet) 32.dp else 28.dp) * s
     val thumbH = (if (isTablet) 50.dp else 44.dp) * s
 
-    var autoDir by remember { mutableStateOf<AutoScrollDir?>(null) }
+    var autoDir by remember(session, MouseControl.AUTO_SCROLL in controls) { mutableStateOf<AutoScrollDir?>(null) }
     var leftPressed by remember { mutableStateOf(false) }
     var rightPressed by remember { mutableStateOf(false) }
-    var sliderOffsetPx by remember { mutableFloatStateOf(0f) }
+    var sliderOffsetPx by remember(session, MouseControl.WHEEL in controls) { mutableFloatStateOf(0f) }
 
     val density = LocalDensity.current
     val maxSliderPx = with(density) { ((if (isTablet) 56.dp else 48.dp) * s).toPx() }
 
     // 持续滚轮：激活后按固定间隔持续发送滚轮事件
-    LaunchedEffect(autoDir) {
+    LaunchedEffect(session, autoDir) {
         val dir = autoDir ?: return@LaunchedEffect
         while (true) {
             session.input(listOf(Input.wheel(dir.dx, dir.dy)))
@@ -972,7 +1034,7 @@ internal fun UuMouseControlsOverlay(
     }
 
     // 滚轮滑块：偏离中心时按拖动幅度持续滚动
-    LaunchedEffect(sliderOffsetPx) {
+    LaunchedEffect(session, sliderOffsetPx, maxSliderPx) {
         val norm = if (maxSliderPx > 0f) sliderOffsetPx / maxSliderPx else 0f
         if (abs(norm) < 0.08f) return@LaunchedEffect
         val step = (-norm * 120f).roundToInt().coerceIn(-180, 180)
@@ -1026,7 +1088,7 @@ internal fun UuMouseControlsOverlay(
                 horizontalArrangement = Arrangement.spacedBy((if (isTablet) 28.dp else 22.dp) * s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
+                if (MouseControl.LEFT in controls) Box(
                     Modifier
                         .size(btnSize)
                         .clip(CircleShape)
@@ -1070,7 +1132,7 @@ internal fun UuMouseControlsOverlay(
                     UuMouseGlyph(highlight = 0, Modifier.size(glyphSize))
                 }
 
-                Box(
+                if (MouseControl.RIGHT in controls) Box(
                     Modifier
                         .size(btnSize)
                         .clip(CircleShape)
@@ -1124,7 +1186,7 @@ internal fun UuMouseControlsOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 持续滚轮按键
-                Box(
+                if (MouseControl.AUTO_SCROLL in controls) Box(
                     Modifier
                         .size(btnSize)
                         .clip(CircleShape)
@@ -1174,7 +1236,7 @@ internal fun UuMouseControlsOverlay(
                 }
 
                 // 普通上下滚轮滑条（拖多久滚多久）
-                Box(
+                if (MouseControl.WHEEL in controls) Box(
                     Modifier
                         .width(trackW)
                         .height(trackH)

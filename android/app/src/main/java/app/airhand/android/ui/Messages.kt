@@ -126,6 +126,7 @@ object Messages {
         "extensionUnavailable" -> R.string.problem_extension_unavailable
         "deviceActionUnavailable" -> R.string.device_action_unavailable
         "deviceActionFailed" -> R.string.device_action_failed
+        "timerAuthorization" -> R.string.shutdown_timer_auth
         "noShutdownTimer" -> R.string.shutdown_no_timer
         "deviceActionUnknown" -> R.string.device_action_unknown
         "hostEnded" -> R.string.problem_host_ended

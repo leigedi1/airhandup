@@ -103,6 +103,7 @@
     <string name="shutdown_scheduled">“%1$s” is set to shut down in %2$d min</string>
     <string name="shutdown_cancel_confirm">Cancel the scheduled shutdown on “%1$s”?</string>
     <string name="shutdown_cancelled">Shutdown timer cancelled on “%1$s”</string>
+    <string name="shutdown_timer_auth">Shutdown timer not authorized. Check that both devices use the same account and update the desktop app.</string>
     <string name="shutdown_no_timer">No shutdown is scheduled</string>
     <string name="power_pair_hint">Find the 6-digit code in Airhandup under Settings → Security on the computer. After pairing, come back here and select the action again.</string>
     <string name="power_pair_connect">Pair and view desktop</string>
@@ -479,6 +480,9 @@
     <string name="menu_gestures">Help</string>
     <string name="menu_keys">Keys</string>
     <string name="menu_pointer">Pointer</string>
+    <string name="custom_mouse_controls">Customize mouse controls</string>
+    <string name="mouse_wheel_slider">Scroll slider</string>
+    <string name="mouse_continuous_direction">Auto-scroll direction</string>
     <string name="virtual_mouse">Virtual mouse</string>
     <string name="virtual_mouse_desc">Drag the top bar to move the panel. Swipe up or down in the middle to scroll. To drag, hold the left button and move the pointer with another finger.</string>
     <string name="menu_keyboard">Keyboard</string>

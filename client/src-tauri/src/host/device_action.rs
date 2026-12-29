@@ -1,4 +1,4 @@
-//! 已配对控制端的单次设备操作。只调用固定的系统功能，不运行控制端提供的文本，不强制关闭应用。
+//! 控制端的单次设备操作。只调用固定的系统功能，不运行控制端提供的文本，不强制关闭应用。
 
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -58,17 +58,89 @@ impl ShutdownTimer {
     }
 }
 
+fn timer_minutes(action: DeviceAction) -> Option<u16> {
+    match action {
+        DeviceAction::ScheduleShutdown(minutes) => Some(minutes.get()),
+        DeviceAction::CancelShutdown => Some(0),
+        _ => None,
+    }
+}
+
+// 只核销当前握手对应的单次请求，不信任控制端自行填写的账户 ID。
+fn consume_timer_request(
+    account: &str,
+    host: &PublicKey,
+    controller: &PublicKey,
+    minutes: u16,
+) -> bool {
+    use airhand_link::secure::hex;
+    let base = env!("AIRHAND_ACCOUNT_URL").trim_end_matches('/');
+    if cfg!(test) || !base.starts_with("https://") {
+        return false;
+    }
+    let payload = serde_json::json!({
+        "accountId": account,
+        "hostKey": hex(host),
+        "controllerKey": hex(controller),
+        "minutes": minutes,
+    });
+    let agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .new_agent();
+    let Ok(mut reply) = agent
+        .post(format!("{base}/api/timer/consume"))
+        .header("Content-Type", "application/json")
+        .send(payload.to_string().as_bytes())
+    else {
+        return false;
+    };
+    reply.status() == 200
+        && reply.body_mut().with_config().limit(1024).read_to_string().ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|v| v["accepted"] == true)
+}
+
 pub(super) async fn run(
     gate: Arc<DesktopGate>,
     key: PublicKey,
     action: DeviceAction,
 ) -> DeviceActionStatus {
+    run_with_account(gate, key, action, &super::HOST_ACCOUNT_ID, consume_timer_request).await
+}
+
+async fn run_with_account(
+    gate: Arc<DesktopGate>,
+    key: PublicKey,
+    action: DeviceAction,
+    account_id: &tokio::sync::watch::Sender<Option<String>>,
+    consume: impl FnOnce(&str, &PublicKey, &PublicKey, u16) -> bool + Send + 'static,
+) -> DeviceActionStatus {
+    let mut account_grant = None;
     if !matches!(
         action,
         DeviceAction::LockScreen | DeviceAction::PrivacyOn | DeviceAction::PrivacyOff
     ) && !gate.paired_for_power(&key)
     {
-        return DeviceActionStatus::PairingRequired;
+        let Some(minutes) = timer_minutes(action) else {
+            return DeviceActionStatus::PairingRequired;
+        };
+        let login = account_id.subscribe();
+        let Some(account) = login.borrow().clone().filter(|id| !id.is_empty()) else {
+            return DeviceActionStatus::PairingRequired;
+        };
+        let host = *gate.identity().public();
+        let accepted = tokio::task::spawn_blocking(move || {
+            consume(&account, &host, &key, minutes)
+        })
+        .await
+        .unwrap_or(false);
+        if !accepted || login.has_changed().unwrap_or(true) {
+            return DeviceActionStatus::PairingRequired;
+        }
+        account_grant = Some(login);
     }
     if *gate.view_only().borrow() {
         return DeviceActionStatus::Unavailable;
@@ -94,7 +166,11 @@ pub(super) async fn run(
             let delay = Duration::from_secs(u64::from(minutes.get()) * 60);
             gate.shutdown_timer.schedule(delay, async move {
                 let Some(host) = host.upgrade() else { return };
-                if !host.paired_for_power(&key) || *host.view_only().borrow() {
+                let authorized = match account_grant {
+                    Some(login) => !login.has_changed().unwrap_or(true),
+                    None => host.paired_for_power(&key),
+                };
+                if !authorized || *host.view_only().borrow() {
                     return;
                 }
                 if !request_power(false).await {
@@ -187,6 +263,35 @@ fn power_command(restart: bool) -> Option<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn same_account_can_set_and_cancel_only_the_timer_without_pairing() {
+        let gate = DesktopGate::load(crate::status::new_hub());
+        let (login, _) = tokio::sync::watch::channel(Some("42".to_owned()));
+        let key = *airhand_link::secure::Identity::generate().public();
+        let host_key = *gate.identity().public();
+        let schedule = DeviceAction::ScheduleShutdown(30.try_into().unwrap());
+        for (action, expected) in [(schedule, 30), (DeviceAction::CancelShutdown, 0)] {
+            let status = run_with_account(
+                gate.clone(), key, action, &login,
+                move |account, host, phone, minutes| {
+                    account == "42" && *host == host_key && *phone == key && minutes == expected
+                },
+            ).await;
+            assert_eq!(status, DeviceActionStatus::Accepted);
+            assert!(!gate.paired_for_power(&key));
+        }
+        for action in [DeviceAction::Shutdown, DeviceAction::Restart] {
+            let status = run_with_account(gate.clone(), key, action, &login, |_, _, _, _| true).await;
+            assert_eq!(status, DeviceActionStatus::PairingRequired);
+        }
+        let other = login.clone();
+        let status = run_with_account(gate, key, schedule, &login, move |_, _, _, _| {
+            other.send_replace(None);
+            true
+        }).await;
+        assert_eq!(status, DeviceActionStatus::PairingRequired);
+    }
 
     #[tokio::test]
     async fn power_requires_explicit_pairing_and_revocation_cancels_the_timer() {

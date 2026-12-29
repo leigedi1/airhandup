@@ -280,6 +280,7 @@ export async function syncAccountDevices(): Promise<void> {
       ? {
           server: relay.server,
           code: host.code,
+          hostKey: host.hostKey,
           name: hostName,
           os: OS === "win" ? "Windows" : OS === "mac" ? "macOS" : "Linux",
           wallpaper,

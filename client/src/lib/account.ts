@@ -372,7 +372,7 @@ export async function changePassword(oldPassword: string, newPassword: string): 
 
 export async function syncWithAccount(
   devices: SavedDevice[],
-  localHost?: { server: string; code: string; name: string; os: string; wallpaper?: string } | null,
+  localHost?: { server: string; code: string; name: string; os: string; wallpaper?: string; hostKey?: string | null } | null,
 ): Promise<CloudDevice[]> {
   if (!state.token || !state.user || !ACCOUNT_URL || state.syncing) return [];
   emit({ syncing: true });
@@ -384,6 +384,7 @@ export async function syncWithAccount(
       alias: string | null;
       os: string;
       isSelf: boolean;
+      hostKey?: string;
       wallpaper?: string;
     }> = devices.map((d) => ({
       server: d.server,
@@ -401,6 +402,7 @@ export async function syncWithAccount(
         alias: null,
         os: localHost.os,
         isSelf: true,
+        hostKey: localHost.hostKey || undefined,
         wallpaper: localHost.wallpaper || undefined,
       });
     }

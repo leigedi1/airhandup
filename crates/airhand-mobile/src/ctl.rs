@@ -122,6 +122,8 @@ impl LinkSettings {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Cmd {
+    /// 当前握手身份的公钥，供账户授权核对。
+    ControllerPublicKey,
     /// 只替换列表，不等网络；快照由 `poll_event` 取。
     WatchDevices {
         generation: u32,
@@ -162,6 +164,7 @@ pub enum Cmd {
 }
 
 pub struct Ctl {
+    public_key: String,
     svc: ControllerService,
     events: Arc<Queue<String>>,
     sessions: Mutex<HashMap<u32, Arc<SessionQueue>>>,
@@ -180,9 +183,11 @@ impl Ctl {
             ev.push(json!({ "type": "hostOnline", "code": code }).to_string());
         });
         let identity = cfg.identity(&events);
+        let public_key = hex(identity.public());
         let svc =
             ControllerService::start(link, rt().handle().clone(), report, host_online, identity);
         Ok(Arc::new(Ctl {
+            public_key,
             svc,
             events,
             sessions: Mutex::default(),
@@ -221,6 +226,7 @@ impl Ctl {
             Err(e) => return err(Problem::failed(format!("bad command: {e}"))),
         };
         let r = match cmd {
+            Cmd::ControllerPublicKey => return json!({"key": self.public_key}).to_string(),
             Cmd::WatchDevices {
                 generation,
                 devices,
@@ -488,6 +494,9 @@ mod tests {
             identity: Some("11".repeat(32)),
         })
         .unwrap();
+        let public: serde_json::Value =
+            serde_json::from_str(&ctl.call(r#"{"cmd":"controllerPublicKey"}"#)).unwrap();
+        assert_eq!(public, json!({"key": hex(Identity::from_private([0x11; 32]).public())}));
         let r: serde_json::Value = serde_json::from_str(&ctl.call(
             r#"{"cmd":"connect","code":"12","resume":null,"settings":{"fps":30,"bitrateKbps":4000,"maxShort":1080,"adaptive":true,"codec":"h264"},"audio":false}"#,
         ))

@@ -109,7 +109,8 @@ enum class DeviceAction(val wire: String) {
     SCHEDULE_SHUTDOWN("scheduleShutdown"), CANCEL_SHUTDOWN("cancelShutdown"),
     PRIVACY_ON("privacyOn"), PRIVACY_OFF("privacyOff");
 
-    val isPowerAction get() = this in powerActions || this == CANCEL_SHUTDOWN
+    val isShutdownTimer get() = this == SCHEDULE_SHUTDOWN || this == CANCEL_SHUTDOWN
+    val requiresPowerPairing get() = this == SHUTDOWN || this == RESTART
 
     internal fun payload(minutes: Int?): Any {
         if (this == SCHEDULE_SHUTDOWN) {

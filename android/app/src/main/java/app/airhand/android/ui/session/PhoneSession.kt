@@ -460,11 +460,12 @@ fun PhoneSession(
                     phase == RemoteSession.Phase.Live &&
                     ((mode == UiMode.TRACKPAD && settings.showMouseButtons) ||
                         (mode == UiMode.TOUCH && settings.showVirtualMouse))
-                if (showMouseOverlay) {
+                if (showMouseOverlay && settings.mouseControls.isNotEmpty()) {
                     UuMouseControlsOverlay(
                         session = session,
                         view = view,
                         isTablet = isTablet,
+                        controls = settings.mouseControls,
                         scale = settings.mouseButtonScale,
                     )
                 }

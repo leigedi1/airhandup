@@ -177,6 +177,7 @@ class AccountStore(context: Context) {
         path: String,
         body: JSONObject? = null,
         token: String = _flow.value.token,
+        timeoutMs: Int = 12_000,
     ): JSONObject {
         require(baseUrl.startsWith("https://")) { "账户连接需要 HTTPS" }
         val conn = URL("$baseUrl$path").openConnection() as HttpsURLConnection
@@ -184,8 +185,8 @@ class AccountStore(context: Context) {
             conn.requestMethod = method
             conn.instanceFollowRedirects = false
             conn.useCaches = false
-            conn.connectTimeout = 12_000
-            conn.readTimeout = 12_000
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (token.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
             val bytes = body?.toString()?.toByteArray() ?: byteArrayOf()
@@ -332,6 +333,20 @@ class AccountStore(context: Context) {
             JSONObject().put("oldPassword", oldPassword).put("newPassword", newPassword),
         )
         if (_flow.value.user?.username == recovery.username) recovery.clear()
+    }
+
+    /** 只返回同账户电脑的公开身份，不写入本地配对记录。调用方在 IO 线程执行。 */
+    internal fun prepareShutdownTimer(device: SavedDevice, controllerKey: String, minutes: Int): String? {
+        val snapshot = _flow.value
+        if (snapshot.user == null || snapshot.token.isEmpty() || baseUrl.isEmpty()) return null
+        val body = JSONObject()
+            .put("server", device.server)
+            .put("code", device.code)
+            .put("controllerKey", controllerKey)
+            .put("minutes", minutes)
+        val result = request("POST", "/api/timer/prepare", body, snapshot.token, timeoutMs = 4_000)
+        if (_flow.value.token != snapshot.token) return null
+        return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
     }
 
     suspend fun syncDevices(

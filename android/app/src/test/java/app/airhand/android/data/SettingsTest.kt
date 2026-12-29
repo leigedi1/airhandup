@@ -11,6 +11,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsTest {
+    @Test fun mouseControlsDefaultToAllAndPreserveExistingModeSwitches() {
+        val old = Settings.parse(JSONObject().put("showMouseButtons", false).put("showVirtualMouse", true))
+        assertEquals(MouseControl.entries.toSet(), old.mouseControls)
+        assertFalse(old.showMouseButtons)
+        assertTrue(old.showVirtualMouse)
+        assertEquals(MouseControl.entries.toSet() - MouseControl.RIGHT,
+            Settings.parse(JSONObject().put("showMouseRight", false)).mouseControls)
+    }
+
+    @Test fun everyMouseControlCombinationSurvivesReopeningIncludingAllHidden() {
+        for (mask in 0 until (1 shl MouseControl.entries.size)) {
+            val selected = MouseControl.entries.filterTo(mutableSetOf()) { mask and (1 shl it.ordinal) != 0 }
+            val saved = Settings(mouseControls = selected).toJson().toString()
+            assertEquals(selected, Settings.parse(JSONObject(saved)).mouseControls)
+        }
+    }
+
     @Test fun glassStyleDefaultsBoundsAndRoundTrip() {
         assertEquals(GlassStyle(50, 65), Settings.parse(JSONObject()).glass)
         val saved = Settings(glass = GlassStyle(83, 0))

@@ -648,7 +648,7 @@ impl ControllerService {
         )
     }
 
-    /// 只连已配对的设备一次。不建可重连的会话，不接入剪贴板；断线时不能推断成功，也不能重发。
+    /// 使用已核实的电脑公钥单次连接。不建可重连的会话，不接入剪贴板；断线时不能推断成功，也不能重发。
     pub async fn device_action(
         &self,
         code: &str,

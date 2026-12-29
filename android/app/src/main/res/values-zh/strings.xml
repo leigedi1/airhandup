@@ -102,6 +102,7 @@
     <string name="shutdown_scheduled">“%1$s”已设为 %2$d 分钟后关机</string>
     <string name="shutdown_cancel_confirm">取消“%1$s”的定时关机？</string>
     <string name="shutdown_cancelled">“%1$s”的定时关机已取消</string>
+    <string name="shutdown_timer_auth">未获得定时关机权限。请确认手机和电脑已登录同一账户，并更新电脑端。</string>
     <string name="shutdown_no_timer">当前没有定时关机任务</string>
     <string name="power_pair_hint">在电脑端 Airhandup 的“设置 → 安全”里查看 6 位配对码。配对后返回此页，再选择电源操作。</string>
     <string name="power_pair_connect">配对并查看桌面</string>
@@ -470,6 +471,9 @@
     <string name="menu_gestures">手势</string>
     <string name="menu_keys">按键</string>
     <string name="menu_pointer">鼠标与触控</string>
+    <string name="custom_mouse_controls">自定义鼠标按键</string>
+    <string name="mouse_wheel_slider">滚轮</string>
+    <string name="mouse_continuous_direction">持续方向</string>
     <string name="virtual_mouse">虚拟鼠标</string>
     <string name="virtual_mouse_desc">拖动顶部横条移动面板，在中间上下滑动滚轮。按住左键，用另一根手指移动指针即可拖放。</string>
     <string name="menu_keyboard">键盘</string>

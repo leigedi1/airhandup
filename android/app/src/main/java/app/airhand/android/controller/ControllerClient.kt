@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import app.airhand.android.core.AccountStore
 import app.airhand.android.core.Native
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
@@ -14,6 +15,7 @@ import app.airhand.android.data.relay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -67,9 +69,14 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     val pendingActions = _pendingActions.asStateFlow()
 
     /** 与桌面和终端会话互不影响。即使页面重建，同一设备也只能有一个操作在途。 */
-    suspend fun deviceAction(device: SavedDevice, action: DeviceAction, minutes: Int? = null): Problem? {
+    suspend fun deviceAction(
+        device: SavedDevice,
+        action: DeviceAction,
+        minutes: Int? = null,
+        account: AccountStore? = null,
+    ): Problem? {
         if (!device.server.equals(address, ignoreCase = true)) return Problem("notConnected")
-        if (device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
+        if (!action.isShutdownTimer && device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
         val h = synchronized(lock) {
             if (handle == 0L || server.value != ServerState.Connected) return Problem("notConnected")
             if (device.code in _pendingActions.value) return Problem("hostBusy")
@@ -79,9 +86,24 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         }
         return try {
             withContext(Dispatchers.IO) {
-                val cmd = Commands.deviceAction(device, action, minutes)
+                // 先取得本次定时授权，仍由原握手核对公钥。已配对设备在账户服务离线时也可用。
+                val target = if (action.isShutdownTimer) {
+                    val pinned = device.hostKey?.takeIf { it.isNotBlank() }
+                    val cloud = runCatching {
+                        val key = JSONObject(Native.ctlCall(h, """{"cmd":"controllerPublicKey"}""")).getString("key")
+                        account?.prepareShutdownTimer(device, key, minutes ?: 0)
+                    }.getOrNull()
+                    ensureActive()
+                    if (pinned != null && cloud != null && !pinned.equals(cloud, ignoreCase = true)) {
+                        return@withContext Problem("hostKeyChanged")
+                    }
+                    val key = pinned ?: cloud ?: return@withContext Problem("timerAuthorization")
+                    device.copy(hostKey = key)
+                } else device
+                val cmd = Commands.deviceAction(target, action, minutes)
                 val reply = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }.getOrNull()
-                DeviceAction.problem(reply)
+                val problem = DeviceAction.problem(reply)
+                if (action.isShutdownTimer && problem?.kind == "pairingRequired") Problem("timerAuthorization") else problem
             }
         } finally {
             synchronized(lock) {

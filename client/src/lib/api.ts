@@ -238,6 +238,7 @@ export interface HostState {
   server: ServerState;
   /** 控制码（6 位数字，连上服务器时才有） */
   code: string | null;
+  hostKey?: string | null;
   pairing: string | null;
   /** 有人多次输错配对码，配对暂停了：换一个配对码才恢复 */
   pairingLocked: boolean;

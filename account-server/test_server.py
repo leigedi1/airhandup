@@ -77,6 +77,47 @@ class AccountTests(unittest.TestCase):
         info = {"username": self.username, "password": self.password}
         return self.send(self.request("/api/auth/register", info, signed=signed))["token"]
 
+    def test_shutdown_timer_grants(self):
+        host = self.register()
+        uid = self.send(self.request("/api/auth/me", token=host))["user"]["id"]
+        phone = self.send(self.request("/api/auth/login", {
+            "account": self.username, "password": self.password,
+        }))["token"]
+        target = {"server": "relay", "code": "123456"}
+        device = dict(target, isSelf=True, name="PC", hostKey="ab"*32)
+        self.send(self.request("/api/devices/sync", {"devices": [device]}, host))
+        self.send(self.request("/api/devices/sync", {"devices": [dict(target, isSelf=False)]}, phone))
+        prepare, consume = "/api/timer/prepare", "/api/timer/consume"
+        request = dict(target, controllerKey="cd"*32, minutes=30)
+        check = dict(controllerKey=request["controllerKey"], hostKey=device["hostKey"],
+                     minutes=30, accountId=str(uid))
+
+        def accepted(**changes):
+            return self.send(self.request(consume, dict(check, **changes), signed=False))["accepted"]
+
+        self.assertFalse(accepted())
+        self.send(self.request(prepare, request, phone, signed=False), 401)
+        self.send(self.request(prepare, dict(request, minutes=1441), phone), 400)
+        self.send(self.request(prepare, dict(request, minutes=False), phone), 400)
+        self.send(self.request(prepare, dict(request, server="other"), phone), 404)
+        self.assertEqual(self.send(self.request(prepare, request, phone))["hostKey"], device["hostKey"])
+        for mismatch in ({"accountId": "0"}, {"controllerKey": "ef"*32},
+                         {"hostKey": "ed"*32}, {"minutes": 0}, {"minutes": 31}):
+            self.assertFalse(accepted(**mismatch))
+        self.assertTrue(accepted())
+        self.assertFalse(accepted())
+        self.send(self.request(prepare, dict(request, minutes=0), phone))
+        self.assertTrue(accepted(minutes=0))
+        self.send(self.request(prepare, request, phone))
+        with self.service._db_lock, self.service.DB:
+            self.service.DB.execute("UPDATE timer_requests SET expires=0 WHERE user_id=?", (uid,))
+        self.assertFalse(accepted())
+        self.send(self.request(prepare, request, phone))
+        self.send(self.request("/api/auth/logout", {}, phone))
+        self.assertFalse(accepted())
+        self.username = uuid.uuid4().hex
+        self.send(self.request(prepare, request, self.register()), 404)
+
     def enable_biometric(self):
         token = self.register()
         key = ec.generate_private_key(ec.SECP256R1())
