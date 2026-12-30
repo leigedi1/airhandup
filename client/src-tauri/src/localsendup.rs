@@ -37,6 +37,7 @@ struct State {
     rows: Vec<Value>,
     failed: bool,
     relay_failed: bool,
+    published: bool,
     verified: Option<Instant>,
 }
 impl State {
@@ -48,6 +49,7 @@ impl State {
         self.rows.clear();
         self.failed = false;
         self.relay_failed = false;
+        self.published = false;
     }
     fn logout(&mut self) {
         self.stop();
@@ -65,7 +67,7 @@ impl State {
             "punching"
         } else if !self.rows.is_empty() {
             "failed"
-        } else if self.offer.is_none() {
+        } else if !self.published {
             "connecting"
         } else {
             "online"
@@ -90,10 +92,24 @@ pub fn poll(report: Value) -> Value {
         return Value::Null;
     }
     if report["logout"] == true {
-        if s.account != 0 || s.local.is_some() {
+        // A passive no-account result may arrive after stop or a new session.
+        // Explicit invalidation on a token change is unconditional.
+        if let Some(generation) = report.get("generation")
+            && generation.as_u64() != Some(s.generation)
+        {
+            return Value::Null;
+        }
+        if report.get("generation").is_none() || s.account != 0 || s.local.is_some() || s.failed {
             s.logout();
         }
-        return Value::Null;
+        return if report["showLogin"] == true
+            && report["generation"].is_u64()
+            && s.intent.take().is_some()
+        {
+            json!({"showLogin":true})
+        } else {
+            Value::Null
+        };
     }
     if report["generation"].as_u64() == Some(s.generation) {
         if report["error"] == true {
@@ -109,14 +125,24 @@ pub fn poll(report: Value) -> Value {
             if id == 0 || name.is_empty() || name.len() > 128 {
                 return Value::Null;
             }
+            // Only a successful publication for this generation confirms discovery.
+            // An account check may have started before the relay mapping existed.
+            s.published = report["published"] == true && s.offer.is_some() && s.local.is_some();
+            s.intent = None;
             s.account = id;
             s.username = name.into();
             s.verified = Some(Instant::now());
             s.failed = false;
+            if !s.published {
+                return Value::Null;
+            }
             let mut seen = std::collections::HashSet::new();
-            s.peers = serde_json::from_value::<Vec<Offer>>(report["peers"].clone())
-                .unwrap_or_default()
+            s.peers = report["peers"]
+                .as_array()
                 .into_iter()
+                .flatten()
+                .take(16)
+                .filter_map(|row| serde_json::from_value::<Offer>(row.clone()).ok())
                 .filter(|peer| {
                     peer.valid()
                         && seen.insert(peer.cert)
@@ -124,33 +150,32 @@ pub fn poll(report: Value) -> Value {
                             .as_ref()
                             .is_some_and(|l| l.fingerprint != peer.fingerprint)
                 })
-                .take(16)
                 .collect();
         }
     }
     if !report.as_object().is_some_and(|o| o.is_empty()) {
         return Value::Null;
     }
-    json!({"generation":s.generation,"intent":s.intent.take(),"offer":s.offer,
+    json!({"generation":s.generation,"intent":s.intent,"offer":s.offer,"owner":s.account,
         "active":s.local.is_some(), "status":s.summary()})
 }
 
 pub fn active() -> bool {
-    let s = STATE.lock().unwrap();
-    s.live() && s.local.is_some()
+    // Keep the account page alive while the initial sign-in is pending, too.
+    STATE.lock().unwrap().live()
 }
 
 fn request(req: Value, pid: u32) -> Result<Value> {
     let mut s = STATE.lock().unwrap();
     if !s.live() {
         s.logout();
+        s.intent = None;
     }
     match req["action"].as_str().unwrap_or("") {
         "login" | "register" => {
-            if s.local.is_some() {
-                s.stop();
+            if s.account == 0 {
+                s.intent = req["action"].as_str().map(String::from);
             }
-            s.intent = req["action"].as_str().map(String::from);
         }
         "disconnect" => {
             s.intent = None;
@@ -162,7 +187,8 @@ fn request(req: Value, pid: u32) -> Result<Value> {
             s.intent = None;
         }
         "status" => {
-            if s.local.is_some() {
+            // A recheck from the same process must not kill a live transfer.
+            if s.local.as_ref().is_some_and(|local| local.pid != pid) {
                 s.stop();
             }
         }
@@ -203,12 +229,13 @@ fn request(req: Value, pid: u32) -> Result<Value> {
         "error"
     } else if s.account == 0 {
         "login"
-    } else if s.local.is_some() {
+    } else if req["action"] == "online" && s.published && s.local.is_some() {
         "online"
     } else {
         "ready"
     };
-    Ok(json!({"v":1,"account":s.account,"username":s.username,"status":status,"peers":s.rows}))
+    let peers: &[Value] = if status == "online" { &s.rows } else { &[] };
+    Ok(json!({"v":1,"account":s.account,"username":s.username,"status":status,"peers":peers}))
 }
 
 struct Tunnel {
@@ -391,6 +418,7 @@ async fn supervise(app: tauri::AppHandle) {
                     s.rows.clear();
                     s.peers.clear();
                     s.offer = None;
+                    s.published = false;
                     s.generation += 1;
                     s.relay_failed = failed;
                 }
@@ -434,15 +462,42 @@ mod tests {
         assert_eq!(start["status"], "login");
         let work = poll(json!({}));
         assert_eq!(work["intent"], "login");
+        let prompt = json!({"logout":true,"showLogin":true,"generation":work["generation"]});
+        // Cached credentials expired between reading intent and checking the account.
+        poll(json!({"logout":true}));
+        let work = poll(json!({}));
+        assert_eq!(work["intent"], "login");
+        assert!(poll(prompt).is_null());
+        let prompt = json!({"logout":true,"showLogin":true,"generation":work["generation"]});
+        assert_eq!(poll(prompt.clone())["showLogin"], true);
+        assert!(poll(json!({}))["intent"].is_null());
         let report =
             json!({"generation":work["generation"],"account":17,"username":"one","peers":[]});
         poll(report.clone());
         let online = json!({"action":"online","port":53317,"name":"PC","fingerprint":"A".repeat(64),"account":17});
-        assert_eq!(request(online.clone()).unwrap()["status"], "online");
+        assert_eq!(request(online.clone()).unwrap()["status"], "ready");
         assert_eq!(
             request(json!({"action":"status"})).unwrap()["status"],
             "ready"
         );
+        assert!(poll(prompt).is_null());
+        let before = poll(json!({}));
+        assert_eq!(before["active"], true);
+        request(json!({"action":"login"})).unwrap();
+        let after = poll(json!({}));
+        assert!(after["intent"].is_null());
+        assert_eq!(before["generation"], after["generation"]);
+        let peer = json!({"cert":vec![2u8;32],"addr":"1.1.1.1:35335","name":"PC2","fingerprint":"B".repeat(64)});
+        let offer: Offer = serde_json::from_value(peer.clone()).unwrap();
+        STATE.lock().unwrap().offer = Some(offer.clone());
+        poll(json!({"generation":after["generation"],"account":17,"username":"one","peers":[]}));
+        assert_eq!(request(online.clone()).unwrap()["status"], "ready");
+        poll(
+            json!({"generation":after["generation"],"account":17,"username":"one","published":true,"peers":[null,peer.clone(),peer]}),
+        );
+        assert_eq!(request(online.clone()).unwrap()["status"], "online");
+        assert_eq!(STATE.lock().unwrap().peers.len(), 1);
+        request(json!({"action":"stop"})).unwrap();
         assert_eq!(poll(json!({}))["active"], false);
         request(online.clone()).unwrap();
         let current = poll(json!({}));
@@ -450,10 +505,20 @@ mod tests {
         assert_eq!(current["status"], "connecting");
         assert!(request(json!({"action":"online","port":80,"name":"PC","fingerprint":"A".repeat(64),"account":17})).is_err());
         poll(json!({"generation":current["generation"],"error":true}));
-        assert_eq!(request(online.clone()).unwrap()["status"], "error");
+        STATE.lock().unwrap().rows.push(json!({"state":"direct"}));
+        let failed = request(online.clone()).unwrap();
+        assert_eq!(failed["status"], "error");
+        assert_eq!(failed["peers"], json!([]));
         assert!(active());
-        poll(json!({"generation":current["generation"],"account":17,"username":"one","peers":[]}));
+        STATE.lock().unwrap().offer = Some(offer);
+        poll(
+            json!({"generation":current["generation"],"account":17,"username":"one","published":true,"peers":[]}),
+        );
         assert_eq!(request(online.clone()).unwrap()["status"], "online");
+        let other = super::request(json!({"action":"status"}), 43).unwrap();
+        assert_eq!(other["peers"], json!([]));
+        assert_eq!(poll(json!({}))["active"], false);
+        request(online.clone()).unwrap();
         STATE.lock().unwrap().last = Some(Instant::now() - Duration::from_secs(10));
         assert!(!active());
         assert!(poll(json!({})).is_null());

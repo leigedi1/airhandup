@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{
@@ -159,15 +159,18 @@ async fn serve(pipe: &mut NamedPipeServer, app: &tauri::AppHandle, session: u32)
     let mut buf = vec![0; len as usize];
     pipe.read_exact(&mut buf).await?;
     let request: serde_json::Value = serde_json::from_slice(&buf)?;
-    let login = matches!(request["action"].as_str(), Some("login" | "register"));
+    let wake = matches!(
+        request["action"].as_str(),
+        Some("login" | "register" | "status" | "online")
+    );
     let res = serde_json::to_vec(&super::request(request, pid)?)?;
-    if login || (super::active() && app.get_webview_window(crate::CONSOLE).is_none()) {
-        crate::open_console(app);
-    }
-    // The installed companion's heartbeat also wakes hidden WebView2 pages.
-    let _ = app.emit_to(crate::CONSOLE, "localsendup-tick", ());
     pipe.write_u32_le(res.len() as u32).await?;
     pipe.write_all(&res).await?;
+    // Never wait for WebView creation or a focus change before replying.
+    if wake {
+        crate::ensure_file_console(app);
+    }
+    let _ = app.emit_to(crate::CONSOLE, "localsendup-tick", ());
     // Let the client consume the reply before DisconnectNamedPipe.
     let _ = pipe.read_u8().await;
     Ok(())
@@ -181,19 +184,42 @@ fn session_id(pid: u32) -> Result<u32> {
     ensure!(unsafe { ProcessIdToSessionId(pid, &mut id) } != 0);
     Ok(id)
 }
+fn listener(name: &str, first: bool) -> Result<NamedPipeServer> {
+    Ok(ServerOptions::new()
+        .first_pipe_instance(first)
+        .reject_remote_clients(true)
+        .create(name)?)
+}
+
+// Keep ownership of the name, but give every caller fresh I/O buffers. A
+// disconnected client must not shut down the listener or affect the next frame.
+async fn accept(name: &str, pipe: &mut NamedPipeServer) -> NamedPipeServer {
+    loop {
+        let connected = pipe.connect().await.is_ok();
+        let next = loop {
+            if let Ok(next) = listener(name, false) {
+                break next;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        let current = std::mem::replace(pipe, next);
+        if connected {
+            return current;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 pub async fn start(app: tauri::AppHandle) -> Result<()> {
     let id = session_id(std::process::id())?;
     let name = format!(r"\\.\pipe\Airhandup.LocalSendUp.1.{id}");
-    let mut pipe = ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(name)?;
+    let mut pipe = listener(&name, true)?;
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(super::supervise(app.clone()));
     loop {
-        pipe.connect().await?;
-        let _ = timeout(Duration::from_secs(3), serve(&mut pipe, &app, id)).await;
-        let _ = pipe.disconnect();
+        let mut current = accept(&name, &mut pipe).await;
+        let _ = timeout(Duration::from_secs(3), serve(&mut current, &app, id)).await;
+        let _ = current.disconnect();
     }
 }
 
@@ -217,6 +243,33 @@ mod tests {
         assert_eq!(verify_client(&pipe, session, &exe).unwrap(), pid);
         assert!(verify_client(&pipe, session, &exe.with_extension("other")).is_err());
         assert!(verify_client(&pipe, session.wrapping_add(1), &exe).is_err());
+    }
+
+    #[tokio::test]
+    async fn reconnect_while_previous_request_is_draining() {
+        use tokio::net::windows::named_pipe::ClientOptions;
+        let name = format!(
+            r"\\.\pipe\Airhandup.LocalSendUp.reconnect.{}",
+            std::process::id()
+        );
+        let mut waiting = listener(&name, true).unwrap();
+        let mut first = ClientOptions::new().open(&name).unwrap();
+        let old = accept(&name, &mut waiting).await;
+        first.write_all(b"partial").await.unwrap();
+        drop(first);
+        let mut second = ClientOptions::new().open(&name).unwrap();
+        drop(old);
+        let mut current = accept(&name, &mut waiting).await;
+        second.write_u32_le(512).await.unwrap();
+        assert_eq!(current.read_u32_le().await.unwrap(), 512);
+        assert!(listener(&name, true).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a local installation"]
+    fn installed_path_matches_canonical_executable() {
+        let path = executable().expect("missing installed companion");
+        assert!(path.canonicalize().is_ok_and(|actual| actual == path));
     }
 
     #[tokio::test]

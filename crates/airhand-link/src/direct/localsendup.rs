@@ -17,13 +17,17 @@ use tokio::{
 pub struct Offer {
     pub cert: [u8; 32],
     pub addr: SocketAddr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate: Option<SocketAddr>,
     pub name: String,
     pub fingerprint: String,
 }
 impl Offer {
     /// Untrusted account response. Local paths are handled by LocalSend itself.
-    pub fn valid(&self) -> bool {
-        let addr = canonical(self.addr);
+    fn public_endpoint(addr: SocketAddr) -> bool {
+        if canonical(addr) != addr {
+            return false;
+        }
         let ip = addr.ip();
         let public = match ip {
             std::net::IpAddr::V4(v) => {
@@ -40,11 +44,13 @@ impl Offer {
                 v.segments()[0] & 0xe000 == 0x2000 && v.segments()[..2] != [0x2001, 0xdb8]
             }
         };
-        addr == self.addr
-            && usable_ip(ip)
-            && !ip.is_loopback()
-            && public
-            && addr.port() >= 1024
+        usable_ip(ip) && !ip.is_loopback() && public && addr.port() >= 1024
+    }
+    pub fn valid(&self) -> bool {
+        Self::public_endpoint(self.addr)
+            && self
+                .alternate
+                .is_none_or(|a| a.is_ipv4() != self.addr.is_ipv4() && Self::public_endpoint(a))
             && !self.name.trim().is_empty()
             && self.name.chars().count() <= 64
             && !self.name.chars().any(char::is_control)
@@ -87,7 +93,19 @@ impl Hub {
             .await
             .map_err(|_| anyhow::anyhow!("relay unavailable"))?;
         let addr = canonical(signal.observed.context("no relay observation")?);
-        ensure!(usable_ip(addr.ip()) && addr.port() > 0);
+        // Publish only relay-observed public mappings, never local interface addresses.
+        let other = signal.punch.mapped(&signal.endpoint).await.map(canonical);
+        let mut addresses = [Some(addr), other]
+            .into_iter()
+            .flatten()
+            .filter(|a| Offer::public_endpoint(*a));
+        let mut addr = addresses.next().context("no public mapping")?;
+        let mut alternate = addresses.next().filter(|a| a.is_ipv4() != addr.is_ipv4());
+        // Keep the v1 primary usable on IPv4-only installations.
+        if let Some(v4) = alternate.filter(SocketAddr::is_ipv4) {
+            alternate = Some(addr);
+            addr = v4;
+        }
         let cert = tls::Cert::generate()?;
         let mut server = tls::server_config(&cert)?;
         server.transport_config(transport());
@@ -95,6 +113,7 @@ impl Hub {
         let offer = Offer {
             cert: cert.fingerprint,
             addr,
+            alternate,
             name,
             fingerprint,
         };
@@ -117,31 +136,54 @@ impl Hub {
         self.port
     }
     pub async fn punch(&self, peer: Offer) -> Result<Connection> {
-        ensure!(
-            usable_ip(peer.addr.ip()) && peer.addr.port() >= 1024 && self.offer.cert != peer.cert
-        );
+        ensure!(peer.valid() && self.offer.cert != peer.cert);
         let mut config = tls::client_config(&self.cert, peer.cert)?;
         config.transport_config(transport());
+        let candidates = super::usable(
+            &[peer.addr]
+                .into_iter()
+                .chain(peer.alternate)
+                .collect::<Vec<_>>(),
+            &self.endpoint,
+        );
+        ensure!(!candidates.is_empty());
         let shots = async {
             for _ in 0..20 {
-                self.punch.send(peer.addr, None);
+                for &addr in &candidates {
+                    self.punch.send(addr, None);
+                }
                 sleep(Duration::from_millis(200)).await;
             }
         };
         let dial = async {
             if self.offer.cert < peer.cert {
-                let c = self
-                    .endpoint
-                    .connect_with(config, peer.addr, tls::SERVER_NAME)?
-                    .await?;
-                ensure!(Self::identity(&c) == Some(peer.cert));
-                return Ok(c);
+                return dial_candidates(&self.endpoint, config, &candidates, peer.cert).await;
             }
             std::future::pending().await
         };
         tokio::select! {_ = shots=>anyhow::bail!("punch timeout"), result=dial=>result}
     }
 }
+async fn dial_candidates(
+    endpoint: &Endpoint,
+    config: quinn::ClientConfig,
+    candidates: &[SocketAddr],
+    cert: [u8; 32],
+) -> Result<Connection> {
+    // Only one dialer. Budget time for the alternate family even if the
+    // first route silently drops packets. Keep punching on both.
+    let budget = Duration::from_millis(if candidates.len() > 1 { 1850 } else { 3900 });
+    for &addr in candidates {
+        if let Ok(connecting) = endpoint.connect_with(config.clone(), addr, tls::SERVER_NAME)
+            && let Ok(Ok(c)) = timeout(budget, connecting).await
+        {
+            ensure!(Hub::identity(&c) == Some(cert));
+            return Ok(c);
+        }
+    }
+    anyhow::bail!("no direct route")
+}
+
 impl Drop for Hub {
     fn drop(&mut self) {
         self.endpoint.close(0u32.into(), b"offline");
@@ -216,10 +258,23 @@ mod tests {
         let mut peer = Offer {
             name: "PC".into(),
             addr: "8.8.8.8:40311".parse().unwrap(),
+            alternate: None,
             cert: [1; 32],
             fingerprint: "A".repeat(64),
         };
         assert!(peer.valid());
+        peer.alternate = Some("[2606:4700:4700::1111]:54321".parse().unwrap());
+        assert!(peer.valid());
+        for a in [
+            "[::1]:4433",
+            "8.8.4.4:4433",
+            "[fe80::1]:5566",
+            "[2606:4700:4700::1111]:443",
+        ] {
+            peer.alternate = Some(a.parse().unwrap());
+            assert!(!peer.valid());
+        }
+        peer.alternate = None;
         for addr in [
             "[::1]:4433",
             "[::ffff:127.0.0.1]:5555",
@@ -231,6 +286,28 @@ mod tests {
             peer.addr = addr.parse().unwrap();
             assert!(!peer.valid());
         }
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_ipv6_when_ipv4_drops_packets() {
+        let sink = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let left = Endpoint::client("[::]:0".parse().unwrap()).unwrap();
+        let a = tls::Cert::generate().unwrap();
+        let b = tls::Cert::generate().unwrap();
+        let srv = tls::server_config(&b).unwrap();
+        let right = Endpoint::server(srv, "[::1]:0".parse().unwrap()).unwrap();
+        let cfg = tls::client_config(&a, b.fingerprint).unwrap();
+        let routes = [sink.local_addr().unwrap(), right.local_addr().unwrap()];
+        let (out, incoming) = timeout(Duration::from_secs(5), async {
+            tokio::join!(dial_candidates(&left, cfg, &routes, b.fingerprint), async {
+                right.accept().await.unwrap().await
+            })
+        })
+        .await
+        .unwrap();
+        let (out, incoming) = (out.unwrap(), incoming.unwrap());
+        assert!(out.remote_address().is_ipv6());
+        assert_eq!(Hub::identity(&incoming), Some(a.fingerprint));
     }
 
     #[tokio::test]

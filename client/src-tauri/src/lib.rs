@@ -83,6 +83,7 @@ pub struct AppState {
     hub: StatusHub,
     services: Mutex<Services>,
     console_opening: AtomicBool,
+    console_foreground: AtomicBool,
     console_size: std::sync::OnceLock<Mutex<window_size::WindowSize>>,
     webview_dirs: Mutex<Vec<PathBuf>>,
     /// Windows 安装版：被控端在系统服务里运行（托盘只负责显示和操作）
@@ -293,7 +294,15 @@ fn save_controller_key(sv: &Services, key: String) {
 /// 打开控制台（已经开着的话带到前台）。关掉控制台就是关掉它的窗口（见 [`on_console_destroyed`]）
 pub(crate) fn open_console(app: &AppHandle) {
     set_console_service(app, true);
-    show_console_window(app);
+    show_console_window(app, true);
+}
+
+#[cfg(windows)]
+pub(crate) fn ensure_file_console(app: &AppHandle) {
+    if app.get_webview_window(CONSOLE).is_none() {
+        set_console_service(app, true);
+        show_console_window(app, false);
+    }
 }
 
 /// macOS：是否在程序坞里显示图标（也决定能不能用 Command+Tab 切换到控制台）。
@@ -308,19 +317,26 @@ fn show_in_dock(app: &AppHandle, visible: bool) {
     let _ = app.set_activation_policy(policy);
 }
 
-fn show_console_window(app: &AppHandle) {
+fn show_console_window(app: &AppHandle, foreground: bool) {
     #[cfg(target_os = "macos")]
     show_in_dock(app, true);
     // 托盘双击可能请求打开两次。正在建窗或等首帧时，既不能再建一个，也不能提前显示空窗口。
-    let opening = &app.state::<AppState>().console_opening;
+    let state = app.state::<AppState>();
+    // Remember tray clicks arriving while a silent account restore builds the window.
+    if foreground {
+        state.console_foreground.store(true, Ordering::Release);
+    }
+    let opening = &state.console_opening;
     if opening.swap(true, Ordering::AcqRel) {
         return;
     }
     if let Some(w) = app.get_webview_window(CONSOLE) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
         opening.store(false, Ordering::Release);
+        if state.console_foreground.swap(false, Ordering::AcqRel) {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
         return;
     }
     let app = app.clone();
@@ -414,6 +430,9 @@ fn show_console_window(app: &AppHandle) {
             }
             app.unlisten(listener);
         }
+        let state = app.state::<AppState>();
+        state.console_opening.store(false, Ordering::Release);
+        let show = state.console_foreground.swap(false, Ordering::AcqRel);
         match built {
             Ok(w) => {
                 if theme.dark().is_none()
@@ -423,15 +442,14 @@ fn show_console_window(app: &AppHandle) {
                 }
                 #[cfg(target_os = "macos")]
                 metal::clear_webview_background(&w);
-                #[cfg(windows)]
-                let _ = w.show();
-                let _ = w.set_focus();
+                if show {
+                    #[cfg(windows)]
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
             }
             Err(e) => warn!("can't open the console: {e}"),
         }
-        app.state::<AppState>()
-            .console_opening
-            .store(false, Ordering::Release);
     });
 }
 
@@ -1130,7 +1148,12 @@ async fn localsendup_poll(
 ) -> serde_json::Value {
     #[cfg(windows)]
     if window.label() == CONSOLE && console::is_console_page(window.as_ref()) {
-        return localsendup::poll(report);
+        // Only the trusted main page knows whether saved credentials restored.
+        let result = localsendup::poll(report);
+        if result["showLogin"] == true {
+            open_console(window.app_handle());
+        }
+        return result;
     }
     #[cfg(not(windows))]
     let _ = (window, report);
@@ -1396,6 +1419,7 @@ pub fn run() {
             hub: hub.clone(),
             services: Mutex::default(),
             console_opening: AtomicBool::new(false),
+            console_foreground: AtomicBool::new(false),
             console_size: Default::default(),
             webview_dirs: Mutex::default(),
             service_mode,

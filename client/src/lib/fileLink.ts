@@ -1,13 +1,33 @@
 // Serialise offers and withdrawals, including when stop races an HTTP response.
 type Intent = "login" | "register";
 export type FileStatus = "online" | "connecting" | "punching" | "direct" | "retrying" | "failed";
-export type FileWork = { status?: FileStatus | null; generation: number; active: boolean; offer: unknown; intent?: Intent };
+export type FileWork = { owner?: number; showLogin?: boolean; status?: FileStatus | null; generation: number; active: boolean; offer: unknown; intent?: Intent };
 interface FileClient {
   exchange: (report: object) => Promise<FileWork | null>;
   current: () => { id: number; username: string } | null;
   prompt: (intent: Intent) => void;
   check: () => Promise<number>;
   publish: (offer: unknown) => Promise<{ account: number; peers: unknown[] }>;
+}
+
+// Older presence services reject the optional second mapping. Retry only
+// an explicit validation failure and never carry an offer across accounts.
+export function compatiblePublisher<T>(send: (offer: unknown) => Promise<T>, current: () => string) {
+  let legacy = false;
+  return async (offer: unknown): Promise<T> => {
+    if (!offer || typeof offer !== "object" || !("alternate" in offer)) return send(offer);
+    const { alternate, ...primary } = offer;
+    if (legacy) return send(primary);
+    const session = current();
+    try {
+      return await send(offer);
+    } catch (error) {
+      if (!session || session !== current() || (error as { status?: number })?.status !== 400) throw error;
+      const data = await send(primary);
+      legacy = true;
+      return data;
+    }
+  };
 }
 
 export function fileHeartbeat(client: FileClient, now = () => performance.now()) {
@@ -21,8 +41,15 @@ export function fileHeartbeat(client: FileClient, now = () => performance.now())
     if (!current()) return;
     const user = client.current();
     if (!user) {
-      if (work?.intent) client.prompt(work.intent);
-      if (work) await client.exchange({ logout: true });
+      if (!work) return;
+      const ack = await client.exchange({ logout: true, generation: work.generation, showLogin: !!work.intent });
+      if (current() && work.intent && ack?.showLogin && !client.current()) client.prompt(work.intent);
+      return;
+    }
+    // A token change and a native poll can cross. Never publish the previous
+    // account's still-live endpoint under a different identity.
+    if (work?.active && work.owner !== user.id) {
+      await client.exchange({ logout: true, generation: work.generation });
       return;
     }
     const offer = work?.active ? work.offer : null;
@@ -51,7 +78,7 @@ export function fileHeartbeat(client: FileClient, now = () => performance.now())
       }
       if (!current()) return;
       next = now() + (offer ? 5500 : 11500);
-      await client.exchange({ ...stamp, account: user.id, username: user.username, peers });
+      await client.exchange({ ...stamp, published: !!offer, account: user.id, username: user.username, peers });
     } catch {
       if (!current()) return;
       next = now() + 3500;

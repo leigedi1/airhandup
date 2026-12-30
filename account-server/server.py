@@ -367,17 +367,8 @@ def list_devices(user_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def file_offer(obj):
-    """Accept only a public UDP endpoint, ephemeral QUIC pin and LocalSend identity."""
-    if not isinstance(obj, dict) or set(obj) != {"addr", "cert", "name", "fingerprint"}:
-        raise ValueError()
-    name, addr, cert, fp = (obj[k] for k in ("name", "addr", "cert", "fingerprint"))
-    if (not isinstance(addr, str) or len(addr) > 64 or "%" in addr
-            or not isinstance(cert, list) or len(cert) != 32
-            or not all(type(n) is int and 0 <= n <= 255 for n in cert)
-            or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64
-            or len(name) > 64 or not name.isprintable()
-            or not isinstance(fp, str) or not re.fullmatch("[A-F0-9]{64}", fp)):
+def file_endpoint(addr):
+    if not isinstance(addr, str) or len(addr) > 64 or "%" in addr:
         raise ValueError()
     host, port = addr.rsplit(":", 1)
     ip = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
@@ -386,7 +377,27 @@ def file_offer(obj):
             or not re.fullmatch("[1-9][0-9]{3,4}", port) or not 1024 <= int(port) <= 65535
             or host != (f"[{ip}]" if ip.version == 6 else str(ip))):
         raise ValueError()
-    return dict(name=name.strip(), addr=addr, cert=cert, fingerprint=fp)
+    return ip.version
+
+
+def file_offer(obj):
+    """Only relay-observed public addresses, one per family."""
+    if not isinstance(obj, dict) or set(obj) - {"alternate"} != {"addr", "cert", "name", "fingerprint"}:
+        raise ValueError()
+    name, addr, cert, fp = (obj[k] for k in ("name", "addr", "cert", "fingerprint"))
+    if (not isinstance(cert, list) or len(cert) != 32
+            or not all(type(n) is int and 0 <= n <= 255 for n in cert)
+            or not isinstance(name, str) or not name.strip() or len(name) > 64
+            or any(not ch.isprintable() and ch not in "\u200c\u200d\u3000\u00a0" for ch in name)
+            or not isinstance(fp, str) or not re.fullmatch("[A-F0-9]{64}", fp)):
+        raise ValueError()
+    family = file_endpoint(addr)
+    result = dict(name=name.strip(), addr=addr, cert=cert, fingerprint=fp)
+    if "alternate" in obj:
+        if file_endpoint(obj["alternate"]) == family:
+            raise ValueError()
+        result["alternate"] = obj["alternate"]
+    return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -659,9 +670,12 @@ class Handler(BaseHTTPRequestHandler):
                     WHERE token_hash=? AND user_id=? AND proof_key=? AND expires_at>?""",
                     (fp, json.dumps(offer), now + 24, sid, uid, self.proof, now)).rowcount
                 peers = [json.loads(row[0]) for row in DB.execute("""
-                    SELECT p.offer FROM file_presence p JOIN sessions s ON p.session=s.token_hash
-                    WHERE p.uid=? AND s.user_id=? AND s.expires_at>? AND p.fingerprint<>?
-                    ORDER BY p.expires DESC, p.rowid DESC LIMIT 16""", (uid, uid, now, fp))]
+                    SELECT offer FROM (
+                        SELECT p.offer, p.expires, p.rowid AS seq,
+                            ROW_NUMBER() OVER (PARTITION BY p.fingerprint ORDER BY p.expires DESC, p.rowid DESC) AS newest
+                        FROM file_presence p JOIN sessions s ON p.session=s.token_hash
+                        WHERE p.uid=? AND s.user_id=? AND s.expires_at>? AND p.fingerprint<>?
+                    ) WHERE newest=1 ORDER BY expires DESC, seq DESC LIMIT 16""", (uid, uid, now, fp))]
         if offer and inserted != 1:
             return self._json(401, {"error": "login required"})
         return self._json(200, {"peers": peers, "account": uid})

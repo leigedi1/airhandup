@@ -2,7 +2,7 @@
 // 账户服务器地址通过构建时环境变量 AIRHAND_ACCOUNT_URL（来自 git-ignored .env）注入，不硬编码进仓库。
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { fileHeartbeat, type FileStatus, type FileWork } from "./fileLink.ts";
+import { compatiblePublisher, fileHeartbeat, type FileStatus, type FileWork } from "./fileLink.ts";
 import { useSyncExternalStore } from "react";
 import type { SavedDevice } from "./api.ts";
 
@@ -221,7 +221,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const data = (await res.json()) as T & { error?: string };
   if (token && token !== state.token) throw new AccountError("登录状态已改变", 0);
-  if (token && res.status === 401) clearSession();
+  if (token && res.status === 401) {
+    if (path === "/api/localsendup") {
+      // A rejected presence request alone must not sign out the desktop.
+      // Only a rejection from the account API invalidates the saved session.
+      await request("/api/auth/me", { signal: AbortSignal.timeout(5000) }).catch(() => {});
+    } else {
+      clearSession();
+    }
+  }
   if (!res.ok) {
     throw new AccountError(data.error || `请求失败 (${res.status})`, res.status);
   }
@@ -457,9 +465,9 @@ export function startFileLink() {
     current: () => state.token && state.user ? { id: state.user.id, username: state.user.username } : null,
     prompt: (fileLoginTab) => emit({ modalOpen: true, fileLoginTab }),
     check: async () => (await request<{user: AccountUser}>("/api/auth/me", { signal: AbortSignal.timeout(5000) })).user.id,
-    publish: (offer) => request("/api/localsendup", {
+    publish: compatiblePublisher((offer) => request<{ account: number; peers: unknown[] }>("/api/localsendup", {
       method: "POST", body: JSON.stringify({ offer }), signal: AbortSignal.timeout(5000),
-    }),
+    }), () => state.token),
   });
   let token = state.token;
   const unsubscribe = accountStore.subscribe(() => {
@@ -469,8 +477,14 @@ export function startFileLink() {
     if (changed) link.invalidate();
     void link.tick();
   });
-  const listener = listen("localsendup-tick", () => { void link.tick(); });
-  void listener.then(() => link.tick()).catch(() => {});
+  const tick = () => { void link.tick(); };
+  const listener = listen("localsendup-tick", tick).catch(() => {
+    // A WebView listener setup failure must not disable discovery until restart.
+    // This only polls the local command. An idle link sends no account requests.
+    const timer = setInterval(tick, 2000);
+    return () => clearInterval(timer);
+  });
+  void listener.then(tick);
   return () => {
     link.dispose();
     unsubscribe();

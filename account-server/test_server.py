@@ -105,6 +105,26 @@ class AccountTests(unittest.TestCase):
             self.service.DB.execute("UPDATE file_presence SET expires=0")
         self.assertEqual(send(c, 4), [])
 
+    def test_file_presence_newest_device_and_dual_stack(self):
+        a = self.register()
+        def login():
+            return self.send(self.request("/api/auth/login", {"account": self.username, "password": self.password}))["token"]
+        b, c = login(), login()
+        def post(token, tag, fingerprint, status=200, **kwargs):
+            offer = dict(name="台式机\u3000👩‍💻", addr="8.8.8.8:3456", cert=[tag]*32, fingerprint=fingerprint*64)
+            return self.send(self.request("/api/localsendup", {"offer": {**offer, **kwargs}}, token), status)
+        post(a, 1, "A")
+        other = "[2606:4700:4700::1111]:55000"
+        post(b, 2, "A", alternate=other)
+        peers = post(c, 3, "C")["peers"]
+        self.assertEqual([p["cert"][0] for p in peers], [2])
+        self.assertEqual(peers[0]["alternate"], other)
+        for addr in ("1.1.1.1:4000", "[::1]:3500", "[fe80::1]:5000", None):
+            post(b, 2, "A", 400, alternate=addr)
+        post(b, 2, "A", 400, name="PC\u202eA")
+        for token in (a, b, c):
+            self.send(self.request("/api/localsendup", {"offer": None}, token))
+
     def test_file_presence_requires_signed_session_and_validates_metadata(self):
         token = self.register(signed=False)
         path = "/api/localsendup"
