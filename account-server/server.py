@@ -147,9 +147,15 @@ def init_db() -> None:
         except sqlite3.OperationalError:
             pass
         cols = {col["name"] for col in DB.execute("PRAGMA table_info(devices)")}
-        for col in ("timer_key", "timer_session"):
+        for col in ("timer_key", "timer_session", "presence_hash"):
             if col not in cols:
                 DB.execute(f"ALTER TABLE devices ADD COLUMN {col} TEXT")
+        DB.execute("CREATE INDEX IF NOT EXISTS device_ticket ON devices(presence_hash) WHERE presence_hash IS NOT NULL")
+        # No permanent writes for heartbeats. A lost tray process expires in three intervals.
+        DB.execute("""CREATE TEMP TABLE IF NOT EXISTS host_presence (
+            ticket TEXT PRIMARY KEY, session TEXT NOT NULL, expires INTEGER NOT NULL
+        )""")
+        DB.execute("CREATE INDEX IF NOT EXISTS host_expiry ON host_presence(expires)")
         DB.execute("""CREATE TEMP TABLE IF NOT EXISTS file_presence (
             session TEXT PRIMARY KEY, uid INTEGER, fingerprint TEXT, offer TEXT, expires INTEGER
         )""")
@@ -448,11 +454,12 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/account/password", "/api/account/email")
         files = path == "/api/localsendup"
         devices = path in ("/api/devices/sync", "/api/devices", "/api/timer/prepare", "/api/timer/consume")
-        if files or auth or devices or path == "/api/auth/send-code":
-            limit = 120 if files else 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
+        status = path in ("/api/devices/presence", "/api/devices/heartbeat")
+        if status or files or auth or devices or path == "/api/auth/send-code":
+            limit = 120 if files or status else 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
             if not _limits.allow((path, ip), limit):
                 return self._json(429, {"error": "请求过于频繁，请稍后重试"})
-        slots = _file_slots if files else _hash_slots if auth else _sync_slots if devices else None
+        slots = _file_slots if files else _hash_slots if auth else _sync_slots if devices or status else None
         if slots and not slots.acquire(blocking=False):
             return self._json(429, {"error": "服务繁忙，请稍后重试"})
         try:
@@ -513,6 +520,21 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "未登录或登录已过期"})
             return self._json(200, {"user": public_user(user), "smtp": smtp_configured()})
+        if path == "/api/devices/presence":
+            user = self._user() if self.proof else None
+            if not user:
+                return self._json(401, {"error": "请重新登录"})
+            now = int(time.time())
+            with _db_lock:
+                rows = DB.execute("""
+                    SELECT d.server, d.code, p.expires > ? AS online FROM devices d
+                    LEFT JOIN host_presence p ON p.ticket=d.presence_hash AND p.session=d.timer_session
+                    LEFT JOIN sessions s ON s.token_hash=d.timer_session AND s.user_id=d.user_id
+                    WHERE d.user_id=? AND d.presence_hash IS NOT NULL AND s.expires_at>?
+                    """, (now, user["id"], now)).fetchall()
+            return self._json(200, {"devices": [
+                {"server": r["server"], "code": r["code"], "online": bool(r["online"])} for r in rows
+            ]})
         if path == "/api/devices":
             user = self._user()
             if not user:
@@ -681,6 +703,24 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"peers": peers, "account": uid})
 
     def _post(self, path, body) -> None:
+        if path == "/api/devices/heartbeat":
+            # A publish-only ticket cannot list devices, start a session or authorize an action.
+            ticket, online = body.get("ticket"), body.get("online")
+            if (not isinstance(ticket, str) or not re.fullmatch(r"[a-f0-9-]{36}", ticket)
+                    or not isinstance(online, bool) or len(body) != 2):
+                return self._json(400, {"error": "invalid heartbeat"})
+            digest, now = hash_token(ticket), int(time.time())
+            with _db_lock, DB:
+                DB.execute("DELETE FROM host_presence WHERE expires<=?", (now,))
+                if online:
+                    DB.execute("""INSERT OR REPLACE INTO host_presence(ticket, session, expires)
+                        SELECT d.presence_hash, d.timer_session, ? FROM devices d
+                        JOIN sessions s ON s.token_hash=d.timer_session AND s.user_id=d.user_id
+                        WHERE d.presence_hash=? AND s.expires_at>? LIMIT 1""", (now + 36, digest, now))
+                else:
+                    DB.execute("DELETE FROM host_presence WHERE ticket=?", (digest,))
+            # Same response for an expired or unknown ticket. Never disclose control codes.
+            return self._json(200, {"ok": True})
         if path == "/api/localsendup":
             return self._file_presence(body)
         if path in ("/api/timer/prepare", "/api/timer/consume"):
@@ -914,9 +954,12 @@ class Handler(BaseHTTPRequestHandler):
                     # 普通设备列表同步不覆盖电脑自己上报的公钥。
                     key = item.get("hostKey")
                     if is_self and self.proof and isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key):
-                        DB.execute("""UPDATE devices SET timer_key=?, timer_session=?
+                        digest = item.get("presenceHash")
+                        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+                            digest = None
+                        DB.execute("""UPDATE devices SET timer_key=?, timer_session=?, presence_hash=?
                                       WHERE user_id=? AND server=? AND code=?""",
-                                   (key, hash_token(self._bearer()), user["id"], server, code))
+                                   (key, hash_token(self._bearer()), digest, user["id"], server, code))
                 count, total = DB.execute(
                     "SELECT count(*),sum(length(wallpaper)) FROM devices WHERE user_id=?", (user["id"],)
                 ).fetchone()

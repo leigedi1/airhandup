@@ -73,7 +73,17 @@ interface AccountState {
   cloudCodes: string[];
 }
 
+interface HostPresence {
+  server: string;
+  code: string;
+  hostKey: string;
+  ticket: string;
+}
+
+let hostPresence: HostPresence | undefined;
+
 interface StoredAccount {
+  hostPresence?: HostPresence;
   token: string;
   user: AccountUser;
   service?: string;
@@ -135,7 +145,7 @@ function persistAuth() {
   if (!isTauri()) return;
   const { user, token, cloudCodes, wallpapers } = state;
   const data = token && user
-    ? JSON.stringify({ token, user, cloudCodes, wallpapers, proof: savedProof, service: ACCOUNT_URL })
+    ? JSON.stringify({ token, user, cloudCodes, wallpapers, proof: savedProof, service: ACCOUNT_URL, hostPresence })
     : "";
   // Serialize writes so a slow device sync cannot overwrite a later logout.
   writes = writes.then(async () => {
@@ -152,6 +162,7 @@ function persistAuth() {
 function clearSession() {
   signingKey = undefined;
   savedProof = undefined;
+  hostPresence = undefined;
   emit({ token: "", user: null, loading: false, syncing: false, lastSyncedAt: null, wallpapers: {}, cloudCodes: [] });
   persistAuth();
 }
@@ -222,7 +233,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = (await res.json()) as T & { error?: string };
   if (token && token !== state.token) throw new AccountError("登录状态已改变", 0);
   if (token && res.status === 401) {
-    if (path === "/api/localsendup") {
+    if (path === "/api/localsendup" || path === "/api/devices/presence") {
       // A rejected presence request alone must not sign out the desktop.
       // Only a rejection from the account API invalidates the saved session.
       await request("/api/auth/me", { signal: AbortSignal.timeout(5000) }).catch(() => {});
@@ -246,6 +257,7 @@ async function restoreAccount() {
   };
   if (!stored.token || !stored.user || (stored.service && stored.service !== ACCOUNT_URL)) return;
   savedProof = stored.proof;
+  hostPresence = stored.hostPresence;
   emit({
     token: stored.token, user: stored.user,
     cloudCodes: stored.cloudCodes ?? [], wallpapers: stored.wallpapers ?? {},
@@ -323,6 +335,7 @@ export async function login(account: string, password: string): Promise<AccountU
     method: "POST",
     body: JSON.stringify({ account: account.trim(), password }),
   });
+  hostPresence = undefined;
   emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp, cloudCodes: [], wallpapers: {} });
   persistAuth();
   await writes;
@@ -334,6 +347,7 @@ export async function register(username: string, password: string, email?: strin
     method: "POST",
     body: JSON.stringify({ username: username.trim(), password, email: email?.trim() || undefined }),
   });
+  hostPresence = undefined;
   emit({ token: data.token, user: data.user, smtpConfigured: !!data.smtp, cloudCodes: [], wallpapers: {} });
   persistAuth();
   await writes;
@@ -382,11 +396,21 @@ export async function changePassword(oldPassword: string, newPassword: string): 
   });
 }
 
+export async function accountPresence(server: string, signal: AbortSignal) {
+  const result = await request<{ devices: { server: string; code: string; online: boolean }[] }>(
+    "/api/devices/presence", { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) },
+  );
+  return new Map(result.devices
+    .filter(d => d.server === server && typeof d.online === "boolean")
+    .map(d => [d.code, d.online] as const));
+}
+
 export async function syncWithAccount(
   devices: SavedDevice[],
   localHost?: { server: string; code: string; name: string; os: string; wallpaper?: string; hostKey?: string | null } | null,
 ): Promise<CloudDevice[]> {
   if (!state.token || !state.user || !ACCOUNT_URL || state.syncing) return [];
+  const session = state.token;
   emit({ syncing: true });
   try {
     const payload: Array<{
@@ -397,6 +421,7 @@ export async function syncWithAccount(
       os: string;
       isSelf: boolean;
       hostKey?: string;
+      presenceHash?: string;
       wallpaper?: string;
     }> = devices.map((d) => ({
       server: d.server,
@@ -406,8 +431,19 @@ export async function syncWithAccount(
       os: d.os,
       isSelf: false,
     }));
+    let publication = hostPresence;
     if (localHost && localHost.server && localHost.code) {
+      let presenceHash: string | undefined;
+      if (isTauri() && localHost.hostKey) {
+        const { server, code, hostKey } = localHost;
+        if (!publication || publication.server !== server || publication.code !== code || publication.hostKey !== hostKey) {
+          publication = { server, code, hostKey, ticket: crypto.randomUUID() };
+        }
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(publication.ticket));
+        presenceHash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+      }
       payload.push({
+        presenceHash,
         server: localHost.server,
         code: localHost.code,
         name: localHost.name,
@@ -418,6 +454,7 @@ export async function syncWithAccount(
         wallpaper: localHost.wallpaper || undefined,
       });
     }
+    if (state.token !== session) return [];
     const data = await request<{ devices: CloudDevice[] }>("/api/devices/sync", {
       method: "POST",
       body: JSON.stringify({ devices: payload }),
@@ -439,7 +476,9 @@ export async function syncWithAccount(
       wallpapers: sameCovers ? state.wallpapers : wallpapers,
       cloudCodes: sameCodes ? state.cloudCodes : cloudCodes,
     });
-    if (!sameCovers || !sameCodes || saveFailed) persistAuth();
+    const changed = publication !== hostPresence;
+    hostPresence = publication;
+    if (changed || !sameCovers || !sameCodes || saveFailed) persistAuth();
     return data.devices;
   } catch (err) {
     emit({ syncing: false });

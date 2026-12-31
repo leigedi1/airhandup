@@ -59,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -109,17 +111,18 @@ internal fun UuSectionHeader(
 internal fun UuDeviceCard(
     device: SavedDevice,
     os: OsKind,
-    online: Boolean,
+    online: Boolean?,
     wallpaper: String?,
     onClick: () -> Unit,
 ) {
     val bmp = rememberWallpaperBitmap(wallpaper)
     val title = device.title().ifBlank { Code.format(device.code) }
-    val bgBrush = if (online) {
+    val offline = online == false
+    val bgBrush = remember {
         Brush.linearGradient(listOf(Color(0xFF0A1628), Color(0xFF1E3A8A), Color(0xFF0F2942)))
-    } else {
-        Brush.linearGradient(listOf(Color(0xFF7DD3FC), Color(0xFF38BDF8), Color(0xFF60A5FA)))
     }
+    val scheme = MaterialTheme.colorScheme
+    val muted = scheme.onSurface.copy(alpha = 0.64f)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -144,10 +147,15 @@ internal fun UuDeviceCard(
                         bitmap = bmp,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(if (offline) Modifier.blur(0.9.dp) else Modifier),
                     )
                 }
-                if (online) {
+                if (offline) {
+                    // The veil also works on Android versions without RenderEffect.
+                    val veil = if (scheme.surface.luminance() > 0.5f) Color(0x50F2F5F8) else Color(0x66454C57)
+                    Box(Modifier.fillMaxSize().background(veil))
+                }
+                if (online == true) {
                     Row(
                         Modifier
                             .padding(8.dp)
@@ -177,7 +185,7 @@ internal fun UuDeviceCard(
                     title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (online) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (offline) muted else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -186,7 +194,7 @@ internal fun UuDeviceCard(
                     Modifier
                         .size(22.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (online) Color(0xFF2563EB) else Color(0xFF9CA3AF)),
+                        .background(if (online == true) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.46f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -200,7 +208,7 @@ internal fun UuDeviceCard(
             Icon(
                 Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = scheme.onSurfaceVariant.copy(alpha = if (offline) 0.46f else 0.65f),
                 modifier = Modifier.padding(end = 12.dp),
             )
         }

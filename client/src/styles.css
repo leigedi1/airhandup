@@ -2676,6 +2676,42 @@ body > .software-cursor {
   box-shadow: var(--shadow-lg);
   transition: transform 0.2s var(--ease), opacity 0.2s var(--ease);
 }
+/* Fit the remote desktop toolbar to its controls. Terminal and detached windows have separate layouts. */
+.session-view > .toolbar.floating-bar:not(.side-bar) {
+  width: max-content;
+  max-width: calc(100% - 16px);
+  min-height: 36px;
+  flex-wrap: nowrap;
+  padding: 2px 4px;
+  gap: 4px;
+  border-radius: 14px;
+}
+.session-view > .toolbar.floating-bar:not(.side-bar)[data-edge="top"] { top: 4px; }
+.session-view > .toolbar.floating-bar:not(.side-bar)[data-edge="bottom"] { bottom: 4px; }
+.session-view > .toolbar.floating-bar:not(.side-bar) .addr {
+  container-type: normal;
+  flex: 0 1 auto;
+  height: 30px;
+  gap: 6px;
+  padding: 0 2px 0 8px;
+  background: none;
+  box-shadow: none;
+}
+.session-view .floating-bar:not(.side-bar) .addr-title .host { max-width: min(20vw, 180px); }
+.session-view .floating-bar:not(.side-bar) .uu-sig-anchor { flex: none; }
+.session-view .floating-bar:not(.side-bar) .uu-signal-btn { padding: 4px; }
+.session-view .floating-bar:not(.side-bar) .tb-btn {
+  min-height: 30px;
+  padding-inline: 6px;
+  font-size: 12px;
+  gap: 4px;
+}
+.session-view .floating-bar:not(.side-bar) .tb-btn.icon { width: 30px; }
+@media (max-width: 460px) {
+  .session-view .floating-bar:not(.side-bar) .uu-cc-trigger span { display: none; }
+  .session-view .floating-bar:not(.side-bar) .uu-cc-trigger { width: 30px; justify-content: center; }
+  .session-view .floating-bar:not(.side-bar) .uu-stats-popover { left: auto; right: -100px; }
+}
 .popout-bar.floating-bar {
   width: min(620px, calc(100% - 40px));
   height: 44px;

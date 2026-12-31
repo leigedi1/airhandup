@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.airhand.android.AirhandApp
+import app.airhand.android.ui.deviceStatus
 import app.airhand.android.R
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
@@ -131,8 +132,8 @@ private fun TvHome(onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val client = app.controller
     val server by androidx.compose.runtime.key(client) { client.server.collectAsState() }
-    val presence by androidx.compose.runtime.key(client) { client.devicePresence.collectAsState() }
     val devices = app.devices.flow.collectAsState().value.filter { it.server.equals(client.address, true) }
+    val presence = deviceStatus(client, devices)
     val session by app.session.collectAsState()
     val phase = session?.phase?.collectAsState()?.value
     var code by remember { mutableStateOf("") }

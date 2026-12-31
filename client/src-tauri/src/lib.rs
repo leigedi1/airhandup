@@ -49,6 +49,7 @@ mod tray;
 mod uninstall;
 mod update;
 mod wallpaper;
+mod presence;
 mod window_size;
 #[cfg(windows)]
 mod winsvc;
@@ -1509,6 +1510,9 @@ pub fn run() {
                     HostCode::default(),
                 )))
             };
+            if hosting.is_some() {
+                presence::start(&handle, &hub);
+            }
             app.state::<AppState>().services.lock().unwrap().host = hosting;
             // 自动更新：macOS / Linux 换好了新版本之后退出（重新打开已经安排好了）；
             // Windows 由安装包停下这一份、装好后重新打开托盘

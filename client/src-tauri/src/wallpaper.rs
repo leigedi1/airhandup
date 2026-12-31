@@ -88,30 +88,32 @@ pub(crate) async fn account_load(window: tauri::WebviewWindow) -> Result<String,
         return Err(Problem::NoSession);
     }
     let path = crate::user_file(window.app_handle(), "account.json")?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
-        let file = match fs::File::open(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(String::new()),
-            other => other?,
-        };
-        let mut buf = Vec::new();
-        file.take(MAX_ACCOUNT_FILE as u64 + 1).read_to_end(&mut buf)?;
-        if buf.len() > MAX_ACCOUNT_FILE {
-            return Ok(String::new());
-        }
-        let text = String::from_utf8(buf)?;
-        if let Some(sealed) = text.strip_prefix("v1:") {
-            let data = crate::config::secret::open_bytes(sealed, crate::config::secret::Kind::Account)?;
-            return Ok(String::from_utf8(data)?);
-        }
-        // Migrate a previous plaintext account even on offline startup.
-        if text.trim_start().starts_with('{') {
-            save_account(&path, &text)?;
-        }
-        Ok(text)
-    })
+    tauri::async_runtime::spawn_blocking(move || read_account(&path))
     .await
     .map_err(Problem::failed)?
     .map_err(Problem::failed)
+}
+
+pub(crate) fn read_account(path: &std::path::Path) -> Result<String> {
+    let file = match fs::File::open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(String::new()),
+        other => other?,
+    };
+    let mut buf = Vec::new();
+    file.take(MAX_ACCOUNT_FILE as u64 + 1).read_to_end(&mut buf)?;
+    if buf.len() > MAX_ACCOUNT_FILE {
+        return Ok(String::new());
+    }
+    let text = String::from_utf8(buf)?;
+    if let Some(sealed) = text.strip_prefix("v1:") {
+        let data = crate::config::secret::open_bytes(sealed, crate::config::secret::Kind::Account)?;
+        return Ok(String::from_utf8(data)?);
+    }
+    // Migrate a previous plaintext account even on offline startup.
+    if text.trim_start().starts_with('{') {
+        save_account(path, &text)?;
+    }
+    Ok(text)
 }
 
 fn save_account(path: &Path, data: &str) -> Result<()> {
@@ -135,6 +137,7 @@ pub(crate) async fn account_save(
     }
     let path = crate::user_file(window.app_handle(), "account.json")?;
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        crate::presence::account_changed(&data);
         if data.is_empty() {
             return match fs::remove_file(&path) {
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),

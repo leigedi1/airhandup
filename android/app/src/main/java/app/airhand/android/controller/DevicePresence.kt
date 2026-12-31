@@ -26,9 +26,10 @@ internal class DevicePresence(private val address: String) {
             }
         }
         if (next == watched) return null
+        // An unrelated device was added or removed. Keep only unchanged verified subscriptions.
+        _online.value = _online.value.filterKeys { it in next && watched[it] == next[it] }
         watched = next
         generation = (generation + 1) and 0xffff_ffffL
-        _online.value = emptyMap()
         return JSONObject()
             .put("cmd", "watchDevices")
             .put("generation", generation)

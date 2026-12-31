@@ -61,18 +61,25 @@ function shortcut(e: KeyboardEvent): boolean {
 // 在账户和本地设备都就绪后同步。切换账号或服务器时，跳过队列里过期的请求。
 function useDeviceSync() {
   const token = useAccount((s) => s.token);
-  const server = useStore((s) => s.app ? s.selectedServer : null);
+  const server = useStore((s) => s.app?.server ?? null);
   const hostCode = useStore((s) => s.host?.runtime === "running" ? s.host.code : null);
+  const hostKey = useStore((s) => s.host?.hostKey);
   const queue = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     queue.current ??= initAccount();
     if (!token || server === null) return;
     let live = true;
-    queue.current = queue.current.then(async () => {
-      if (live) await syncAccountDevices();
-    }).catch(() => {});
-    return () => { live = false; };
-  }, [token, server, hostCode]);
+    let timer: number | undefined;
+    const sync = () => {
+      queue.current = queue.current!.then(async () => {
+        if (live) await syncAccountDevices();
+      }).catch(() => {
+        if (live) timer = window.setTimeout(sync, 30000);
+      });
+    };
+    sync();
+    return () => { live = false; clearTimeout(timer); };
+  }, [token, server, hostCode, hostKey]);
 }
 
 function Main() {

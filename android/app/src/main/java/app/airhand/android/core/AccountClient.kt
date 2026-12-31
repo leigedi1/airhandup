@@ -349,6 +349,15 @@ class AccountStore(context: Context) {
         return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
     }
 
+    /** Small authenticated snapshot. No wallpapers, pairing or remote desktop session. */
+    internal suspend fun devicePresence(address: String): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        val token = _flow.value.token
+        if (token.isEmpty() || baseUrl.isEmpty()) return@withContext emptyMap()
+        val data = request("GET", "/api/devices/presence", token = token, timeoutMs = 5_000)
+        if (token != _flow.value.token) return@withContext emptyMap()
+        accountPresence(data, address)
+    }
+
     suspend fun syncDevices(
         deviceStore: DeviceStore,
         primaryServer: String,
@@ -444,5 +453,16 @@ class AccountStore(context: Context) {
             }
             syncLock.unlock()
         }
+    }
+}
+
+internal fun accountPresence(data: JSONObject, address: String): Map<String, Boolean> = buildMap {
+    val rows = data.getJSONArray("devices")
+    for (i in 0 until minOf(100, rows.length())) {
+        val row = rows.optJSONObject(i) ?: continue
+        if (!row.optString("server").equals(address, ignoreCase = true)) continue
+        val code = row.optString("code")
+        val online = row.opt("online") as? Boolean ?: continue
+        if (Code.parse(code) == code) put(code, online)
     }
 }

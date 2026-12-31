@@ -241,7 +241,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
             )}
             <button
               type="button"
-              className={`tb-btn ${controlCenterOpen ? "on" : ""}`}
+              className={`tb-btn uu-cc-trigger ${controlCenterOpen ? "on" : ""}`}
+              aria-expanded={controlCenterOpen}
+              title={t("uu.controlCenter")}
               onClick={store.toggleControlCenter}
             >
               <IconSliders size={16} />
@@ -353,7 +355,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
         {/* 统一控制中心面板 */}
         {controlCenterOpen && (
-          <ControlCenter s={s} onClose={closeControlCenter} setToast={setToast} />
+          <>
+            {/* The dismissing click must never reach the remote desktop. */}
+            <div className="uu-cc-shield" aria-hidden="true" />
+            <ControlCenter s={s} onClose={closeControlCenter} setToast={setToast} />
+          </>
         )}
 
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -412,17 +418,14 @@ function ControlCenter({
   const localCursor = useStore((st) => st.localCursor);
   const scrollStyle = useStore((st) => st.scrollStyle);
   const [sub, setSub] = useState<CcSub>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element;
-      if (panelRef.current?.contains(target)) return;
-      if (target.closest(".uu-cc-trigger")) return;
+    // Remote input cancels pointerdown, so the compatibility mousedown may never fire.
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest(".uu-cc-trigger, .uu-cc-menu, .uu-cc-submenu")) return;
       onClose();
     };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    window.addEventListener("pointerdown", outside, true);
+    return () => window.removeEventListener("pointerdown", outside, true);
   }, [onClose]);
 
   const live = s.state === "live";
@@ -468,8 +471,11 @@ function ControlCenter({
       key={id}
       type="button"
       className={`uu-cc-row ${sub === id ? "active" : ""}`}
-      onMouseEnter={() => setSub(id)}
-      onClick={() => setSub((cur) => (cur === id ? null : id))}
+      aria-expanded={sub === id}
+      onMouseEnter={() => {
+        if (window.matchMedia("(hover: hover) and (min-width: 601px)").matches) setSub(id);
+      }}
+      onClick={() => setSub(id)}
     >
       <span className="uu-cc-row-ico">{icon}</span>
       <span className="uu-cc-row-label ellipsis">{label}</span>
@@ -478,9 +484,12 @@ function ControlCenter({
   );
 
   return (
-    <div className="uu-cc-menu-wrap" ref={panelRef} role="dialog" aria-label={t("uu.controlCenter")}>
+    <div className="uu-cc-menu-wrap" role="dialog" aria-label={t("uu.controlCenter")}>
       {sub && (
-        <div className={`uu-cc-submenu${sub === "quality" ? " wide" : ""}`}>
+        <div key={sub} className={`uu-cc-submenu${sub === "quality" ? " wide" : ""}`}>
+          <button className="uu-cc-back uu-cc-row" type="button" onClick={() => setSub(null)}>
+            ‹ {t("settings.back")}
+          </button>
           {sub === "display" && (
             <div className="uu-cc-display">
               {!s.extension && s.displays.length > 1 && (

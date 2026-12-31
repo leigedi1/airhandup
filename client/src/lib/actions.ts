@@ -270,15 +270,16 @@ export async function syncAccountDevices(): Promise<void> {
   const session = accountStore.get().token;
   if (!session) return;
   const st = store.get();
-  const relay = selectedRelay(st);
+  // Only the primary server hosts this PC. A selected secondary is controller-only.
+  const server = st.app?.server;
   const host = st.host;
   const hostName = st.app?.hostname ?? "";
   const wallpaper = host?.runtime === "running" && host.code ? await getLocalOsWallpaperDataUrl() : "";
   if (session !== accountStore.get().token) return;
   const localHost =
-    host?.runtime === "running" && host.code && relay.server
+    host?.runtime === "running" && host.code && server
       ? {
-          server: relay.server,
+          server,
           code: host.code,
           hostKey: host.hostKey,
           name: hostName,

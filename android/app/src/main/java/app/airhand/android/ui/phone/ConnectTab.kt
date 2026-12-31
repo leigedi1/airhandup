@@ -136,6 +136,7 @@ import app.airhand.android.data.selectedRelay
 import app.airhand.android.data.servers
 import app.airhand.android.host.HostState
 import app.airhand.android.ui.CodeInput
+import app.airhand.android.ui.deviceStatus
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.LocalNavigationHeight
@@ -230,7 +231,6 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         }
     }
     val pendingActions by key(client) { client.pendingActions.collectAsState() }
-    val presence by key(client) { client.devicePresence.collectAsState() }
     val hostState by HostState.flow.collectAsState()
     val selfCode = (hostState.code ?: app.hostCodes.displayCode())?.filter(Char::isDigit).orEmpty()
     val allDevices by app.devices.flow.collectAsState()
@@ -240,14 +240,24 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 (settings.showSelfDevice || selfCode.isEmpty() || it.code.filter(Char::isDigit) != selfCode)
         }
     }
-    // DeviceStore 已按最近使用时间排序，分组时保留这个顺序。
-    val (onlineDevices, offlineDevices) = remember(devices, presence) {
-        devices.partition { presence[it.code] == true }
-    }
     val session by app.session.collectAsState()
     val phase = key(session) { session?.phase?.collectAsState()?.value }
     val terminals by app.terminals.collectAsState()
     val phases = terminals.associateWith { t -> key(t) { t.phase.collectAsState().value } }
+
+    val reported = deviceStatus(client, devices)
+    val liveCodes = buildSet {
+        session?.takeIf { it.server == address && phase is RemoteSession.Phase.Live }?.let { add(it.code) }
+        phases.forEach { (t, p) -> if (t.server == address && p is RemoteSession.Phase.Live) add(t.code) }
+        if (address == settings.server && hostState.running && hostState.server == ServerState.Connected) {
+            hostState.code?.let { add(it) }
+        }
+    }
+    val presence = remember(reported, liveCodes) { reported + liveCodes.associateWith { true } }
+    val groups = remember(devices, presence) { devices.groupBy { presence[it.code] } }
+    val onlineDevices = groups[true].orEmpty()
+    val offlineDevices = groups[false].orEmpty()
+    val unknownDevices = groups[null].orEmpty()
 
     var code by rememberSaveable(address) { mutableStateOf("") }
     var error by remember(client) { mutableStateOf<Problem?>(null) }
@@ -258,6 +268,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var showCodeForm by rememberSaveable { mutableStateOf(devices.isEmpty()) }
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     var onlineExpanded by rememberSaveable { mutableStateOf(true) }
+    var unknownExpanded by rememberSaveable { mutableStateOf(true) }
     var offlineExpanded by rememberSaveable { mutableStateOf(true) }
     val accountState by app.account.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
@@ -756,11 +767,14 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             deviceSection(onlineDevices, true, onlineExpanded, accountState.wallpapers, select) {
                 onlineExpanded = !onlineExpanded
             }
+            deviceSection(unknownDevices, null, unknownExpanded, accountState.wallpapers, select) {
+                unknownExpanded = !unknownExpanded
+            }
             deviceSection(offlineDevices, false, offlineExpanded, accountState.wallpapers, select) {
                 offlineExpanded = !offlineExpanded
             }
         } else {
-            items(onlineDevices + offlineDevices, key = { it.id }) { d ->
+            items(onlineDevices + unknownDevices + offlineDevices, key = { it.id }) { d ->
                 val os = OsKind.of(d.hostOs)
                 DeviceRow(
                     d,
@@ -972,7 +986,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
 
 private fun LazyListScope.deviceSection(
     devices: List<SavedDevice>,
-    online: Boolean,
+    online: Boolean?,
     expanded: Boolean,
     wallpapers: Map<String, String>,
     select: (SavedDevice) -> Unit,
@@ -980,7 +994,12 @@ private fun LazyListScope.deviceSection(
 ) {
     if (devices.isEmpty()) return
     item(key = "uu-head-$online", contentType = "section") {
-        UuSectionHeader(if (online) "在线设备" else "离线设备", devices.size, expanded, toggle)
+        val label = when (online) {
+            true -> "在线设备"
+            false -> "离线设备"
+            null -> "状态未知"
+        }
+        UuSectionHeader(label, devices.size, expanded, toggle)
     }
     if (expanded) {
         items(devices, key = { it.id }, contentType = { "device" }) { device ->

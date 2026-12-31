@@ -3,7 +3,7 @@
 // Right card: selected device header (● 在线 + name + ⋮ menu), dark hero preview banner with "进入桌面 →",
 //             attached quick-action bar, and compact bottom strip for local host control code & autostart toggle.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { canTakeoverCode, useAccount } from "../lib/account";
+import { accountPresence, canTakeoverCode, useAccount } from "../lib/account";
 import {
   fmtCode,
   forgetDevice,
@@ -83,7 +83,44 @@ export function HomeView() {
   const updateAvailable = useStore((s) => !!(s.update?.enabled && s.update.state === "available"));
   const showHost = !!api.host && (host === null || host.available);
 
-  const [presence, setPresence] = useState<DevicePresence>(() => new Map());
+  const [paired, setPresence] = useState<DevicePresence>(() => new Map());
+  const [cloud, setCloud] = useState<DevicePresence>(() => new Map());
+  const token = useAccount(s => s.token);
+  const needsPresence = !!token && devices.some(d => !paired.has(d.code));
+  useLayoutEffect(() => {
+    setCloud(new Map());
+    if (!needsPresence || savingServers || !relay.server) return;
+    let timer: number | undefined;
+    let busy = false;
+    let last = 0;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (busy || controller.signal.aborted || document.hidden) return;
+      clearTimeout(timer);
+      busy = true;
+      try {
+        const snapshot = await accountPresence(relay.server, controller.signal);
+        if (!controller.signal.aborted) {
+          last = Date.now();
+          setCloud(snapshot);
+        }
+      } catch {
+        if (!controller.signal.aborted && Date.now() - last > 18000) setCloud(new Map());
+      } finally {
+        busy = false;
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 8000);
+      }
+    };
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [token, relay.server, needsPresence, savingServers]);
+  // A direct relay subscription wins, including an explicit offline event.
+  const presence = useMemo(() => new Map([...cloud, ...paired]), [paired, cloud]);
   useLayoutEffect(() => {
     if (savingServers || !relay.link || !relay.server) {
       setPresence(new Map());

@@ -46,6 +46,22 @@ class DevicePresenceTest {
     }
 
     @Test
+    fun cloudStatusIsScopedAndDoesNotOverrideRelay() {
+        val data = JSONObject().put("devices", JSONArray()
+            .put(JSONObject().put("server", address.uppercase()).put("code", "123456").put("online", true))
+            .put(JSONObject().put("server", address).put("code", "234567").put("online", false))
+            .put(JSONObject().put("server", "other").put("code", "123456").put("online", false))
+            .put(JSONObject().put("server", address).put("code", "345678").put("online", "true")))
+        val cloud = app.airhand.android.core.accountPresence(data, address)
+        assertEquals(mapOf("123456" to true, "234567" to false), cloud)
+        val command = presence.replace(listOf(device))!!
+        snapshot(command, offline = listOf(123456))
+        assertEquals(false, (cloud + presence.online.value)["123456"])
+        presence.replace(listOf(device, device.copy(code = "345678")))
+        assertEquals(false, presence.online.value["123456"])
+    }
+
+    @Test
     fun snapshotsReplaceAndOldGenerationsAreIgnored() {
         val first = presence.replace(listOf(device, device.copy(code = "234567")))!!
         snapshot(first, listOf(123456, 999999), listOf(234567))
