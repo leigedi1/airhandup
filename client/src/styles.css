@@ -1679,6 +1679,7 @@ dialog::backdrop {
   min-width: 0;
 }
 .row-title {
+  overflow-wrap: anywhere;
   display: block;
   font-size: var(--type-body);
   font-weight: 550;
@@ -2688,7 +2689,7 @@ body > .software-cursor {
   pointer-events: none;
   transition: opacity 0.15s var(--ease);
 }
-.hot-edge:has(+ .revealed, + .floating-bar .popover, + .floating-bar :focus-visible)::after {
+.hot-edge:has(+ .revealed, + .floating-bar :is(.popover, .uu-stats-popover, :focus-visible))::after {
   opacity: 0;
 }
 .floating-bar {
@@ -2756,7 +2757,7 @@ body > .software-cursor {
   inset: 0 8px 0 auto;
   --hide-bar: translateX(calc(100% + 16px));
 }
-.floating-bar:not(.revealed, :has(.popover, :focus-visible)) {
+.floating-bar:not(.revealed, :has(.popover, .uu-stats-popover, :focus-visible)) {
   transform: var(--hide-bar);
   opacity: 0;
 }

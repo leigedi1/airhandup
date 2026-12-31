@@ -18,7 +18,7 @@
   --primary-hover: #0958d9;
   --on-primary: #ffffff;
   --ring: rgba(22, 119, 255, 0.22);
-  --good: #16a34a;
+  --good: #11713d;
   --good-dot: #22c55e;
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
   --shadow: 0 6px 24px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04);
@@ -82,6 +82,9 @@
 }
 .uu-brand-btn:hover { background: var(--hover); }
 .uu-brand-name { letter-spacing: 0.01em; }
+@media (max-width: 900px) {
+  .uu-titlebar-home .relay-name { display: none; }
+}
 
 .uu-bg-sessions {
   display: flex;
@@ -195,7 +198,7 @@
   padding: 0;
 }
 .uu-sess-shield-btn.warn { color: #f59e0b; }
-.uu-sess-shield-btn.safe { color: #16a34a; }
+.uu-sess-shield-btn.safe { color: var(--good); }
 .uu-sess-shield-btn:hover,
 .uu-sess-shield-btn.open {
   background: var(--hover);
@@ -243,7 +246,7 @@
 }
 .uu-sec-badge.safe {
   background: rgba(34, 197, 94, 0.14);
-  color: #16a34a;
+  color: var(--good);
 }
 .uu-sec-row {
   display: flex;
@@ -662,8 +665,9 @@
   overflow-y: auto;
 }
 
+/* 主卡片与被控栏在同一滚动区。两者均保留内容高度，只有主卡片分配多余空间。 */
 .uu-main-card {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -671,16 +675,19 @@
   border-radius: 14px;
   padding: 24px 28px;
   box-shadow: var(--shadow-sm);
-  min-height: 0;
 }
 
 .uu-connect-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   max-width: 620px;
   width: 100%;
   margin: 0 auto;
 }
 
 .uu-back-btn {
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -697,6 +704,7 @@
 
 /* Device Detail */
 .uu-detail {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -759,10 +767,12 @@
   border-radius: 7px;
   padding: 2px 10px;
   outline: none;
-  min-width: 180px;
+  flex: 1;
+  min-width: 0;
 }
 
 .uu-detail-more {
+  margin-left: auto;
   position: relative;
   flex-shrink: 0;
 }
@@ -784,8 +794,11 @@
 .uu-dropdown {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
-  min-width: 210px;
+  right: 0;
+  width: min(264px, 100cqi);
+  max-height: max(160px, 100dvh - 150px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -814,7 +827,7 @@
 .uu-dd-item:hover { background: var(--hover); }
 .uu-dd-item.toggle { justify-content: space-between; }
 .uu-dd-label { display: inline-flex; align-items: center; gap: 8px; }
-.uu-dd-item.danger { color: #dc2626; }
+.uu-dd-item.danger { color: var(--bad); }
 .uu-dd-item.danger:hover { background: rgba(239, 68, 68, 0.08); }
 .uu-dd-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 
@@ -829,7 +842,7 @@
 .uu-hero-banner {
   position: relative;
   width: 100%;
-  height: 240px;
+  min-height: clamp(145px, 50vh - 125px, 240px);
   background:
     radial-gradient(ellipse 80% 55% at 50% 82%, rgba(96, 165, 250, 0.28), transparent 65%),
     radial-gradient(ellipse 65% 40% at 50% 55%, rgba(255, 255, 255, 0.16), transparent 60%),
@@ -1105,14 +1118,14 @@
 .uu-action-bar {
   display: flex;
   align-items: stretch;
+  flex-wrap: wrap;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  overflow-x: auto;
 }
 
 .uu-action-item {
-  flex: 1;
-  min-width: 96px;
+  flex: 1 1 94px;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1125,7 +1138,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   transition: background 0.12s ease;
 }
 .uu-action-item:last-child { border-right: 0; }
@@ -1134,6 +1147,7 @@
 
 /* Bottom host strip (local control code & autostart toggle) */
 .uu-host-strip {
+  flex: none;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1154,9 +1168,10 @@
   border-radius: 8px;
   background: var(--sunken);
 }
-.uu-host-alert.bad { background: rgba(239, 68, 68, 0.1); color: #dc2626; }
-.uu-host-alert.warn { background: rgba(245, 158, 11, 0.12); color: #b45309; }
-.uu-host-alert button { margin-left: auto; }
+.uu-host-alert.bad { background: rgba(239, 68, 68, 0.1); color: var(--bad); }
+.uu-host-alert.warn { background: rgba(245, 158, 11, 0.12); color: var(--warn); }
+.uu-host-alert button { margin-left: auto; flex: none; }
+.uu-host-alert > span, .uu-host-sub, .uu-modal-msg { overflow-wrap: anywhere; }
 
 .uu-host-row {
   display: flex;
@@ -1406,13 +1421,35 @@
   border: 0;
   border-radius: 8px;
   background: rgba(239, 68, 68, 0.1);
-  color: #dc2626;
+  color: var(--bad);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 .uu-cc-disconnect:hover { background: rgba(239, 68, 68, 0.18); }
 
+/* 短窗口先缩减装饰和间距，表单展开、文字放大时仍允许整列滚动。 */
+@media (max-height: 680px) {
+  .uu-main-pane { padding: 8px 12px; gap: 8px; }
+  .uu-main-card { padding: 12px 20px; }
+  .uu-back-btn { margin-bottom: 3px; }
+  .uu-host-strip { padding: 8px 14px; gap: 6px; }
+  .uu-host-alert { padding-block: 4px; }
+  .uu-detail { gap: 10px; }
+  .uu-hero-banner { padding-bottom: 16px; }
+  .uu-action-item { padding-block: 10px; }
+  .uu-device-prefs { padding: 10px 12px; gap: 8px; }
+  .uu-pref-toggles { padding-top: 8px; }
+}
+@container (max-width: 510px) {
+  .uu-action-item { flex-direction: column; gap: 4px; padding: 8px 4px; }
+  .uu-pref-toggle { gap: 5px; }
+  .uu-pref-toggles { gap: 8px 12px; }
+  .uu-pref-pill { padding-inline: 8px; }
+}
+@container (max-width: 390px) {
+  .uu-action-item { flex-basis: 50%; }
+}
 @media (max-width: 720px) {
   .uu-home {
     grid-template-columns: 1fr;
@@ -1444,12 +1481,15 @@
   top: calc(100% + 8px);
   right: 0;
   width: 310px;
+  max-height: calc(100dvh - var(--titlebar-h) - 14px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow-lg);
   z-index: 60;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 
@@ -1523,9 +1563,9 @@
   display: flex;
   gap: 6px;
 }
+.uu-relay-input-row input { flex: 1; }
 .uu-relay-input-row input,
 .uu-relay-name-input {
-  flex: 1;
   min-width: 0;
   height: 30px;
   padding: 0 9px;
@@ -1562,7 +1602,7 @@
   align-items: center;
   gap: 5px;
   font-size: 11.5px;
-  color: #dc2626;
+  color: var(--bad);
 }
 
 .uu-relay-submit {
@@ -1682,6 +1722,8 @@
 
 .uu-pref-pills {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   border-radius: 8px;
@@ -1925,7 +1967,7 @@
 }
 .uu-pw-hints span.ok {
   background: rgba(34, 197, 94, 0.14);
-  color: #16a34a;
+  color: var(--good);
 }
 
 .uu-modal-msg {
@@ -1936,8 +1978,8 @@
   border-radius: 8px;
   font-size: 12px;
 }
-.uu-modal-msg.error { background: rgba(239, 68, 68, 0.1); color: #dc2626; }
-.uu-modal-msg.ok { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+.uu-modal-msg.error { background: rgba(239, 68, 68, 0.1); color: var(--bad); }
+.uu-modal-msg.ok { background: rgba(34, 197, 94, 0.12); color: var(--good); }
 
 .uu-modal-note {
   font-size: 11.5px;
@@ -2069,10 +2111,10 @@
   font-family: var(--mono);
 }
 .uu-cc-row.danger {
-  color: #dc2626;
+  color: var(--bad);
 }
 .uu-cc-row.danger .uu-cc-row-ico {
-  color: #dc2626;
+  color: var(--bad);
 }
 .uu-cc-row.danger:hover {
   background: rgba(239, 68, 68, 0.1);
@@ -2198,6 +2240,23 @@
   gap: 8px;
   font-size: 12.5px;
   color: var(--text);
+}
+/* 网络面板向屏幕内侧展开，侧栏以整个工具条为定位基准。 */
+.floating-bar[data-edge="bottom"] .uu-stats-popover {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.side-bar .uu-sig-anchor { position: static; }
+.side-bar .uu-signal-btn { padding-inline: 2px; }
+.side-bar .uu-stats-popover {
+  top: 50%;
+  transform: translateY(-50%);
+  left: calc(100% + 8px);
+  width: min(248px, 100vw - 136px);
+}
+.side-bar[data-edge="right"] .uu-stats-popover {
+  left: auto;
+  right: calc(100% + 8px);
 }
 .uu-sp-head {
   display: flex;

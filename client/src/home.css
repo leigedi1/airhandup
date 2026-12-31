@@ -70,7 +70,9 @@
 /* 连接区 */
 .connect-card {
   width: min(100%, 660px);
-  margin-inline: auto;
+  margin: auto;
+  flex: none;
+  --space: clamp(8px, 3vh - 8px, 20px);
 }
 .connect-heading {
   display: flex;
@@ -120,12 +122,9 @@
 .quality-field .field-hint { margin-top: -4px; }
 .quality-field .field-hint span { display: block; }
 @media (width >= 760px) {
-  /* 切换模式时保持选项位置稳定；表单放不下时先压缩上方留白和标题区。 */
-  .connect-card { height: 100%; }
-  .connect-card::before { content: ""; flex: 0 2 max(0px, 13vh - 44px); }
-  .connect-heading { flex: 0 1 clamp(80px, 17vh, 180px); min-height: 56px; }
-  .crystal-mark { width: auto; height: min(68%, 12cqi, 76px); }
-  .connect-form { flex: none; padding-bottom: 8px; }
+  /* 标题随窗口缩放，不能让返回按钮、表单和空白重复占满卡片高度。 */
+  .connect-heading { margin-bottom: clamp(8px, 6vh - 26px, 30px); }
+  .crystal-mark { width: auto; height: clamp(36px, 16vh - 50px, 76px); }
   .connect-form:has(.resolution-field[open]) { gap: clamp(10px, 1.45vh, 18px); }
 }
 
@@ -526,6 +525,9 @@
 }
 @media (width >= 760px) and (height < 610px) {
   .home { --frame: 8px; }
+  .connect-form .field { gap: 5px; }
+  .connect-form .code-entry { min-height: 44px; }
+  .quality-field .field-hint { margin-top: -1px; }
   .connect-form .pairing-field { display: grid; grid-template-columns: auto 1fr; align-items: center; }
   .pairing-field p { grid-column: 1 / -1; }
   .connect-form .field-label .text-btn { line-height: 1.45; }

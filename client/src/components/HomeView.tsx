@@ -153,6 +153,13 @@ export function HomeView() {
   const [selectedCode, setSelectedCode] = useState<string | null>(() => sortedDevices[0]?.code ?? null);
   const [showConnectForm, setShowConnectForm] = useState(() => devices.length === 0);
 
+  const pane = useRef<HTMLElement>(null);
+  // 切换设备或从展开的表单返回时，不沿用上一个页面的滚动位置。
+  const paneKey = showConnectForm || !selectedCode ? "connect" : selectedCode;
+  useLayoutEffect(() => {
+    if (pane.current) pane.current.scrollTop = 0;
+  }, [paneKey, relay.server]);
+
   const user = useAccount((s) => s.user);
   const draftError = useStore((s) => s.draft.error);
   const draftCode = useStore((s) => s.draft.code);
@@ -343,7 +350,7 @@ export function HomeView() {
       </aside>
 
       {/* 右侧主卡片 */}
-      <section className="uu-main-pane">
+      <section ref={pane} className="uu-main-pane">
         <div className="uu-main-card">
           {showConnectForm || !selectedDevice ? (
             <div className="uu-connect-wrap">
@@ -470,8 +477,18 @@ function DeviceDetail({
     const close = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
     };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setMenuOpen(false);
+      menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", escape);
+    };
   }, [menuOpen]);
 
   const title = deviceTitle(device);
