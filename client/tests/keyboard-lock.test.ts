@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteInput } from "../src/lib/input.ts";
-import { pageFullscreen, type ShortcutStatus } from "../src/lib/keyboard-lock.ts";
+import { keepLocal, pageFullscreen, type ShortcutStatus } from "../src/lib/keyboard-lock.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -240,4 +240,30 @@ test("窗口模式沿用 RemoteInput：组合键按顺序发送，窗口失焦�
   await settle();
   assert.equal(page.windowedLocked, true);
   input.dispose();
+});
+
+test("快捷键例外只留在各自的窗口，不影响普通 Tab 和 AltGr", async () => {
+  const { page, screen, click, keyboard } = fixture();
+  let captured: string[] | undefined;
+  keyboard.lock = async (codes?: string[]) => { captured = codes; };
+  const stop = page.bind(screen, "focus", undefined, 1 | 2 | 8);
+  click();
+  await settle();
+  assert.ok(captured?.includes("F4"));
+  for (const key of ["MetaLeft", "MetaRight", "Tab", "Escape"]) assert.ok(!captured?.includes(key));
+  const event = { code: "Tab", altKey: false, ctrlKey: false, metaKey: false };
+  assert.equal(keepLocal(2, event), false);
+  assert.equal(keepLocal(2, { ...event, altKey: true }), true);
+  assert.equal(keepLocal(2, { ...event, altKey: true, ctrlKey: true }), false);
+  assert.equal(keepLocal(1, { ...event, code: "KeyR", metaKey: true }), true);
+  assert.equal(keepLocal(8, { ...event, code: "Escape", ctrlKey: true }), true);
+  assert.equal(keepLocal(16, { ...event, code: "Space", altKey: true }), true);
+  assert.equal(keepLocal(4, { ...event, code: "F4", altKey: true }), true);
+  assert.equal(keepLocal(0, { ...event, code: "F4", altKey: true }), false);
+  stop();
+  await settle();
+  page.bind(screen, "focus");
+  click();
+  await settle();
+  assert.equal(captured, undefined);
 });

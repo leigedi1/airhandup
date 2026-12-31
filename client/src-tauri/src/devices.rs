@@ -79,7 +79,7 @@ pub struct Device {
     /// 上次用的画质
     #[serde(default)]
     pub quality: Option<QualitySettings>,
-    /// 上次用的鼠标模式："desktop" / "game"，`None` 是自动（不认识的也当自动，见 [`mouse_mode`]）
+    /// 上次用的鼠标模式："desktop" / "remote" / "game"，`None` 是自动（不认识的也当自动，见 [`mouse_mode`]）
     #[serde(default)]
     pub mouse: Option<String>,
     #[serde(default)]
@@ -126,6 +126,7 @@ fn custom_display(settings: &VirtualDisplaySettings) -> bool {
 fn mouse_mode(s: &str) -> Option<&'static str> {
     match s.trim() {
         "desktop" => Some("desktop"),
+        "remote" => Some("remote"),
         "game" => Some("game"),
         _ => None,
     }

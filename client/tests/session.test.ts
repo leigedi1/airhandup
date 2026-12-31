@@ -60,7 +60,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const calls: any[] = [];
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
-  const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
+  const sandbox: any = { OS: "win", console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
     validVirtualLayout,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
@@ -2577,4 +2577,73 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "noDisplays" } });
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
+});
+
+test("被控端鼠标由视频显示，切回主控端后恢复本地指针", () => {
+  const { create } = sessionHarness();
+  const s = create("desktop", undefined, { mouse: "remote" });
+  assert.equal(s.mouseMode, "remote");
+  assert.equal(s.effectiveSettings().drawCursor, true);
+  assert.equal(s.cursorFor(s.input, () => 1), "none");
+  s.setMouseMode("desktop");
+  assert.equal(s.input.relative, false);
+  assert.equal(s.effectiveSettings().drawCursor, undefined);
+  assert.equal(s.cursorFor(s.input, () => 1), "default");
+});
+
+test("独立窗口不占主窗口的标签，最小化、切换焦点和关闭时保持各会话独立", () => {
+  const store = loadStore(new Map(), { sameDevice });
+  let focused = 0;
+  const separate = { hidden: false, focus() { focused++; } };
+  function make(id: string, sessionWindow?: typeof separate) {
+    return {
+      kind: "desktop", id, code: id, mode: "desktop", sessionWindow, server: "a:4433",
+      foreground: false, visible: false, disposed: false,
+      setForeground(v: boolean) { this.foreground = v; },
+      setVisible(on: boolean, hidden: boolean) { this.visible = on && !hidden; },
+      dispose() { this.disposed = true; },
+    };
+  }
+  const a = make("111111", separate), b = make("222222");
+  store.add(a);
+  assert.equal(store.get().view, "home");
+  store.setConsoleHidden(true);
+  assert.ok(a.foreground && a.visible);
+  store.setConsoleHidden(false);
+  store.add(b);
+  assert.ok(b.foreground && b.visible && a.visible && !a.foreground);
+  store.setView(a.id);
+  assert.equal(focused, 1);
+  assert.equal(store.get().view, b.id);
+  store.focusWindow(a.id);
+  assert.ok(a.foreground && !b.foreground);
+  separate.hidden = true;
+  store.syncVisibility();
+  assert.ok(!a.visible && b.visible && b.foreground);
+  store.cycle(1);
+  assert.equal(store.get().view, "home");
+  store.cycle(1);
+  assert.equal(store.get().view, b.id);
+  store.remove(a.id);
+  assert.ok(a.disposed && !b.disposed && b.visible);
+  assert.equal(store.get().view, b.id);
+});
+
+test("远程桌面默认新窗口，透明度拖动合并写入，关闭时保留最终选择和快捷键例外", async () => {
+  const writes: any[] = [];
+  const env = { OS: "win", setTimeout, clearTimeout,
+    api: { kind: "desktop", saveRemotePreferences: async (prefs: any) => { writes.push(prefs); } } };
+  const store = loadStore(new Map(), env);
+  assert.equal(store.get().newWindow, true);
+  assert.equal(store.get().hudTransparency, 20);
+  store.setNewWindow(false);
+  store.setShortcutExceptions(5);
+  for (const v of [0, 15, 60, 85, 150]) store.setHudTransparency(v);
+  assert.equal(writes.length, 2);
+  await store.pendingRemoteSave();
+  assert.equal(writes.length, 3);
+  const saved = loadStore(new Map(), { ...env, __AIRHAND_REMOTE_PREFS__: writes.at(-1) });
+  assert.equal(saved.get().newWindow, false);
+  assert.equal(saved.get().hudTransparency, 100);
+  assert.equal(saved.get().shortcutExceptions, 5);
 });

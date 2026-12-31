@@ -2,7 +2,7 @@ import { closeTab, fmtCode } from "../lib/actions";
 import { useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import type { RemoteSession } from "../lib/session";
-import { isDesktop, store, useSession, useSessionTitle, useStore } from "../lib/store";
+import { inConsole, isDesktop, store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconClose, IconPlus } from "./Icons";
 import { CanvasHost } from "./SessionView";
 
@@ -10,7 +10,7 @@ import { CanvasHost } from "./SessionView";
 export function GridView() {
   const t = useT();
   const all = useStore((s) => s.sessions);
-  const sessions = all.filter(isDesktop);
+  const sessions = all.filter(inConsole).filter(isDesktop);
   const n = sessions.length;
   const total = n + 1;
   const cols = total <= 1 ? 1 : total <= 4 ? 2 : total <= 9 ? 3 : 4;

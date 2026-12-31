@@ -19,7 +19,7 @@ import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/mes
 import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
 import { SCALE_MODES, ZOOM_LEVELS, type RemoteSession } from "../lib/session";
-import { store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
+import { inConsole, store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
 import {
   IconChevron,
   IconClipboard,
@@ -37,10 +37,12 @@ import {
   IconShrink,
   IconSliders,
   IconVolume,
+  IconVolumeOff,
   IconWarn,
 } from "./Icons";
 import { Popover } from "./Popover";
 import { SessionOverlay } from "./SessionOverlay";
+import { HudControls } from "./HudControls";
 import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { SessionToolbar } from "./SessionToolbar";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
@@ -115,7 +117,7 @@ const combosFor = (platform: Platform | null, os: string) => {
   return os === "" || /windows/i.test(os) ? WINDOWS_COMBOS : /^macos/i.test(os) ? MAC_COMBOS : LINUX_COMBOS;
 };
 
-const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, desktop: IconPointer, game: IconGamepad };
+const MOUSE_ICONS: Record<MouseMode, typeof IconMouse> = { auto: IconMouse, remote: IconMonitor, desktop: IconPointer, game: IconGamepad };
 
 function resLabel(width: number, height: number): string {
   if (width <= 0 || height <= 0) return "";
@@ -127,12 +129,20 @@ function resLabel(width: number, height: number): string {
   return `${width}×${height}`;
 }
 
+function toggleSessionFullscreen(s: RemoteSession) {
+  const p = s.sessionWindow;
+  return p ? p.setFullscreen(!p.fullscreen) : toggleFullscreen();
+}
+
 export function SessionView({ s }: { s: RemoteSession }) {
   useT();
   useSession(s);
-  const immersive = useStore((st) => st.immersive);
-  const multi = useStore((st) => st.sessions.length > 1);
-  const controlCenterOpen = useStore((st) => st.controlCenterOpen);
+  const owner = s.sessionWindow?.win ?? window;
+  const immersive = useStore((st) => s.sessionWindow?.fullscreen ?? st.immersive);
+  const multi = useStore((st) => !s.sessionWindow && st.sessions.filter(inConsole).length > 1);
+  const consoleOpen = useStore((st) => st.controlCenterOpen);
+  const [windowOpen, setWindowOpen] = useState(false);
+  const controlCenterOpen = s.sessionWindow ? windowOpen : consoleOpen;
   const showHud = useStore((st) => st.showHud);
   const title = useSessionTitle(s);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -152,7 +162,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   }, [s, s.annotating, s.annotationGeneration]);
 
   const closeControlCenter = useCallback(() => {
-    store.setControlCenterOpen(false);
+    if (s.sessionWindow) setWindowOpen(false);
+    else store.setControlCenterOpen(false);
     s.focus();
   }, [s]);
 
@@ -187,12 +198,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         closeControlCenter();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [controlCenterOpen, closeControlCenter]);
+    owner.addEventListener("keydown", onKey, true);
+    return () => owner.removeEventListener("keydown", onKey, true);
+  }, [owner, controlCenterOpen, closeControlCenter]);
 
   const live = s.state === "live";
   const notice = s.privacyWarning ? privacyHint(s) : s.notice && noticeText(s.notice, s.hostPlatform);
@@ -200,9 +212,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   return (
     <div className={`session-view ${immersive ? "immersive" : ""}`}>
-      {/* 全屏模式下才渲染边缘悬浮工具栏；窗口模式直接使用顶部 TitleBar（图二） */}
-      {immersive && (
-        <SessionToolbar fullscreen>
+      {!immersive && !s.sessionWindow && (
+        <div className="session-key-status">
+          <SystemShortcuts s={s} screen={s.screen} fullscreen={false} />
+        </div>
+      )}
+      {(immersive || s.sessionWindow) && (
+        <SessionToolbar fullscreen={immersive}>
           <div className="addr">
             {multi ? (
               <div className="menu-anchor addr-switch">
@@ -229,6 +245,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
           <div className="tb-right">
             <SystemShortcuts s={s} screen={s.screen} fullscreen={immersive} />
+            {s.sessionWindow && (
+              <button type="button" className="tb-btn icon"
+                title={t(s.audioEnabled ? "session.sound" : "session.soundMuted")}
+                onClick={() => s.setAudioEnabled(!s.audioEnabled)}>
+                {s.audioEnabled ? <IconVolume size={16} /> : <IconVolumeOff size={16} />}
+              </button>
+            )}
             {s.micState !== null && s.micState !== "unsupported" && (
               <button
                 type="button"
@@ -244,7 +267,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               className={`tb-btn uu-cc-trigger ${controlCenterOpen ? "on" : ""}`}
               aria-expanded={controlCenterOpen}
               title={t("uu.controlCenter")}
-              onClick={store.toggleControlCenter}
+              onClick={s.sessionWindow ? () => setWindowOpen((v) => !v) : store.toggleControlCenter}
             >
               <IconSliders size={16} />
               <span>{t("uu.controlCenter")}</span>
@@ -252,13 +275,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button
               type="button"
               className="tb-btn icon"
-              title={t("session.exitFullscreen")}
+              title={t(immersive ? "session.exitFullscreen" : "session.fullscreen")}
               onClick={() => {
-                store.setControlCenterOpen(false);
-                void toggleFullscreen().then(() => s.focus());
+                closeControlCenter();
+                void toggleSessionFullscreen(s).then(() => s.focus());
               }}
             >
-              <IconShrink size={17} />
+              {immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
             </button>
             <button
               type="button"
@@ -372,6 +395,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
 function HudOverlay({ s }: { s: RemoteSession }) {
   useSession(s);
+  const opacity = useStore((st) => 1 - st.hudTransparency / 100);
   const elapsed = useSessionElapsed(s);
   const st = s.stats;
   const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
@@ -380,7 +404,7 @@ function HudOverlay({ s }: { s: RemoteSession }) {
   const enc = s.encoder ? `${CODEC_LABEL[s.encoder.codec]} ${s.encoder.hardware ? "HW" : "SW"}` : null;
 
   return (
-    <div className="uu-hud" aria-hidden="true">
+    <div className="uu-hud" style={{ opacity }} aria-hidden="true">
       <div>{elapsed}</div>
       {route && <div>{route}</div>}
       {enc && <div>{enc}</div>}
@@ -413,27 +437,27 @@ function ControlCenter({
   useSyncExternalStore(gamepads.subscribe, gamepads.getVersion);
   const pads = gamepads.pads;
   const hostMuteId = useId();
-  const immersive = useStore((st) => st.immersive);
-  const showHud = useStore((st) => st.showHud);
+  const owner = s.sessionWindow?.win ?? window;
+  const immersive = useStore((st) => s.sessionWindow?.fullscreen ?? st.immersive);
   const localCursor = useStore((st) => st.localCursor);
   const scrollStyle = useStore((st) => st.scrollStyle);
   const [sub, setSub] = useState<CcSub>(null);
   useEffect(() => {
     // Remote input cancels pointerdown, so the compatibility mousedown may never fire.
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Element && e.target.closest(".uu-cc-trigger, .uu-cc-menu, .uu-cc-submenu")) return;
+      if ((e.target as Element | null)?.closest?.(".uu-cc-trigger, .uu-cc-menu, .uu-cc-submenu")) return;
       onClose();
     };
-    window.addEventListener("pointerdown", outside, true);
-    return () => window.removeEventListener("pointerdown", outside, true);
-  }, [onClose]);
+    owner.addEventListener("pointerdown", outside, true);
+    return () => owner.removeEventListener("pointerdown", outside, true);
+  }, [owner, onClose]);
 
   const live = s.state === "live";
   const canSendCamera = !s.viewOnly && s.cameraState !== null && s.cameraState !== "unsupported";
   const canOutputScreen = api.kind === "desktop" && OS !== "mac" && !s.application;
   const showingAll = s.allDisplays && s.shown.length > 1;
   const fixedZoom = s.scaleMode === "native" && s.zoom !== 1;
-  const game = s.mouseMode === "game";
+  const usesRemoteCursor = s.mouseMode === "game" || s.mouseMode === "remote";
 
   const curDisp = s.displays[s.currentDisplay];
   const dispLabel = curDisp
@@ -462,7 +486,7 @@ function ControlCenter({
 
   const fullscreen = async () => {
     onClose();
-    await toggleFullscreen();
+    await toggleSessionFullscreen(s);
     s.focus();
   };
 
@@ -473,7 +497,7 @@ function ControlCenter({
       className={`uu-cc-row ${sub === id ? "active" : ""}`}
       aria-expanded={sub === id}
       onMouseEnter={() => {
-        if (window.matchMedia("(hover: hover) and (min-width: 601px)").matches) setSub(id);
+        if (owner.matchMedia("(hover: hover) and (min-width: 601px)").matches) setSub(id);
       }}
       onClick={() => setSub(id)}
     >
@@ -642,15 +666,7 @@ function ControlCenter({
                   {t(`scroll.${m}`)}
                 </button>
               ))}
-              <label className="dd-item toggle">
-                <span>{t("uu.hudOverlay")}</span>
-                <input
-                  type="checkbox"
-                  className="switch"
-                  checked={showHud}
-                  onChange={(e) => store.setShowHud(e.target.checked)}
-                />
-              </label>
+              <HudControls />
               {s.canPopOut(s.currentDisplay) && (
                 <button
                   type="button"
@@ -789,33 +805,38 @@ function ControlCenter({
             <div className="uu-cc-section">
               {s.mode === "desktop" && s.hostPlatform !== "android" && s.hostPlatform !== "ios" && (
                 <>
+                  <ShortcutPicker s={s} />
                   <div className="pop-title">{t("mouse.title")}</div>
-                  {MOUSE_MODES.map((m) => {
-                    const Icon = MOUSE_ICONS[m];
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        className={`dd-item mode ${s.mouseMode === m ? "active" : ""}`}
-                        onClick={() => {
-                          s.setMouseMode(m);
-                          onClose();
-                        }}
-                      >
-                        <Icon size={16} />
-                        <span>{t(`mouse.${m}`)}</span>
-                      </button>
-                    );
-                  })}
-                  <label className={`dd-item toggle ${game ? "disabled" : ""}`}>
-                    <span>隐藏系统鼠标</span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={!localCursor}
-                      disabled={game}
-                      onChange={(e) => store.setLocalCursor(!e.target.checked)}
-                    />
+                  <details className="peripheral-options">
+                    <summary className="dd-item">
+                      <IconMouse size={16} />
+                      <span>{t("mouse.mode")}</span>
+                      <small>{t(`mouse.${s.mouseMode}`)}</small>
+                      <IconChevron size={14} />
+                    </summary>
+                    {MOUSE_MODES.map((m) => {
+                      const Icon = MOUSE_ICONS[m];
+                      return (
+                        <button key={m} type="button" aria-pressed={s.mouseMode === m}
+                          className={`dd-item mode ${s.mouseMode === m ? "active" : ""}`}
+                          onClick={() => { s.setMouseMode(m); onClose(); }}>
+                          <Icon size={16} />
+                          <span>{t(`mouse.${m}`)}<small>{t(`mouse.${m}.hint`)}</small></span>
+                        </button>
+                      );
+                    })}
+                    <label className="dd-item toggle">
+                      <span>{t("mouse.hideLocal")}</span>
+                      <input type="checkbox" className="switch" checked={usesRemoteCursor || !localCursor}
+                        disabled={usesRemoteCursor} onChange={(e) => store.setLocalCursor(!e.target.checked)} />
+                    </label>
+                  </details>
+                  <div className="pop-title">{t("session.mic")}</div>
+                  <label className="dd-item toggle">
+                    <span>{t("session.enableMic")}</span>
+                    <input type="checkbox" className="switch" checked={s.micEnabled}
+                      disabled={s.micState === null || s.micState === "unsupported"}
+                      onChange={(e) => s.setMicEnabled(e.target.checked)} />
                   </label>
                   {s.hostPlatform === "mac" && (
                     <label className="dd-item toggle">
@@ -885,7 +906,6 @@ function ControlCenter({
                           </button>
                         ))}
                   </div>
-                  <ShortcutPicker s={s} />
                   <button type="button" className="dd-item" onClick={() => void typeClipboard()}>
                     <IconKeyboard size={15} />
                     <span>{t("session.clipType")}</span>
@@ -1047,7 +1067,7 @@ function privacyHint(s: RemoteSession): string {
 }
 
 function SessionSwitcher({ current, onClose }: { current: RemoteSession; onClose: () => void }) {
-  const sessions = useStore((st) => st.sessions);
+  const sessions = useStore((st) => st.sessions).filter(inConsole);
   return (
     <Popover className="dropdown left session-menu" onClose={onClose}>
       {sessions.map((x) => (

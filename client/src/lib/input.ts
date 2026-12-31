@@ -123,6 +123,7 @@ export class RemoteInput {
   /** 上一次发绝对坐标时指针的位置（网页坐标），见 repoint */
   private lastPointer: Point | null = null;
   private pressed = new Set<string>();
+  keepLocalShortcut?: (e: KeyboardEvent) => boolean;
   shouldSwapCtrlCommand: (() => boolean) | null = null;
   shouldSyncCapsLock: (() => boolean) | null = null;
   /** 一组按键全部松开前沿用按下时的映射，避免切换开关后松开了另一个键 */
@@ -242,7 +243,7 @@ export class RemoteInput {
     this.frac = { x: 0, y: 0 };
     if (mode === "game") this.lock();
     // 自动模式下对方的光标还隐藏着（例如从游戏模式回来时游戏还在转视角）：接着锁定
-    else if (mode === "desktop" || !this.remoteHidden) this.unlock();
+    else if (mode === "desktop" || mode === "remote" || !this.remoteHidden) this.unlock();
     this.onModeChange?.();
     if (notify) this.onMouseMode?.(mode);
   }
@@ -262,6 +263,7 @@ export class RemoteInput {
     switch (this._mode) {
       // 浏览器不能锁定指针时游戏模式也照样发相对移动（指针会停在屏幕边上）
       case "game": return this.locked || !this.canLock;
+      case "remote":
       case "desktop": return false;
       default: return this.locked || (this.remoteHidden && !this.userUnlocked);
     }
@@ -701,6 +703,10 @@ export class RemoteInput {
         return;
       }
       e.stopPropagation();
+      if (this.keepLocalShortcut?.(e) && !this.pressed.has(physicalCode(e))) {
+        this.swallowed.add(physicalCode(e));
+        return;
+      }
       if (this.ime?.handles(e)) return;
       // 粘贴键：不拦住浏览器，它接着触发 paste 事件（见 onPaste）；这个键放到它后面发
       const paste = this.onPaste !== null && !e.repeat && isPasteKey(e);
@@ -738,11 +744,11 @@ export class RemoteInput {
       }
       e.stopPropagation();
       const code = physicalCode(e);
+      if (this.swallowed.delete(code)) return;
       // 输入法确认后 keyup 往往不再带 isComposing。只松开真正发给远端的键。
       if (this.ime && !this.pressed.has(code) && !(IS_MAC && code === "CapsLock")) return;
       e.preventDefault();
       if (!code) return;
-      if (this.swallowed.delete(code)) return;
       if (code === "Escape") this.cancelEscHold();
       if (IS_MAC && code === "CapsLock") return this.tapCaps(e);
       // 失焦或换了会话之后才收到的松开不能改变新会话的锁定状态。

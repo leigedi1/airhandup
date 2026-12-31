@@ -90,6 +90,8 @@ function Main() {
   const immersive = useStore((s) => s.immersive);
 
   useEffect(() => {
+    const focusMain = () => store.focusWindow();
+    window.addEventListener("focus", focusMain);
     const unVisibility = watchVisibility(document, store.setConsoleHidden, api.frame?.visibilityWindow());
     const unLang = api.onLangChanged(setLang);
     let live = true;
@@ -149,6 +151,7 @@ function Main() {
     document.addEventListener("fullscreenchange", onFullscreenChange);
     const unWinFs = api.onWindowFullscreenExit(exitImmersive);
     return () => {
+      window.removeEventListener("focus", focusMain);
       unVisibility();
       live = false;
       unServer();

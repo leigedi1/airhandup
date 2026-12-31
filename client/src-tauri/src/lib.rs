@@ -344,6 +344,11 @@ fn show_console_window(app: &AppHandle, foreground: bool) {
     let state = app.state::<AppState>();
     let theme = *state.theme.lock().unwrap();
     let software_cursor = serde_json::json!(config::settings().software_cursor);
+    let remote_prefs = user_file(&app, "remote-preferences.json")
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|data| serde_json::from_slice::<RemotePreferences>(&data).ok());
+    let remote_prefs = serde_json::json!(remote_prefs);
     let play_remote_sound = state.play_remote_sound.load(Ordering::Relaxed);
     // Windows 上在主线程同步创建 WebView2 可能死锁，放到异步任务中创建
     tauri::async_runtime::spawn(async move {
@@ -383,6 +388,7 @@ fn show_console_window(app: &AppHandle, foreground: bool) {
             .initialization_script(format!(
                 "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; \
                  window.__AIRHAND_SOFTWARE_CURSOR__ = {software_cursor}; \
+                 window.__AIRHAND_REMOTE_PREFS__ = {remote_prefs}; \
                  window.__AIRHAND_PLAY_REMOTE_SOUND__ = {play_remote_sound};",
                 i18n::current().code(),
                 theme.code()
@@ -455,7 +461,7 @@ fn show_console_window(app: &AppHandle, foreground: bool) {
 }
 
 fn console_title() -> String {
-    "Airhand".into()
+    "Airhandup".into()
 }
 
 /// 主窗口里换了外观：托盘立即记住，窗口本身跟着换（macOS 的标题栏、窗口的底色）。
@@ -1064,6 +1070,33 @@ async fn set_theme(app: AppHandle, theme: theme::Theme) -> Result<(), Problem> {
         .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
+// The console runs in a private WebView. Keep user preferences across window recreation.
+// Only serialise booleans and bounded integers into the initialisation script.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemotePreferences {
+    new_window: bool,
+    show_hud: bool,
+    hud_transparency: u8,
+    shortcut_exceptions: u8,
+}
+
+#[tauri::command]
+async fn save_remote_preferences(
+    window: tauri::WebviewWindow,
+    prefs: RemotePreferences,
+) -> Result<(), Problem> {
+    if window.label() != CONSOLE || !console::is_console_page(window.as_ref()) {
+        return Err(Problem::NoSession);
+    }
+    let path = user_file(window.app_handle(), "remote-preferences.json")?;
+    let data = serde_json::to_vec(&prefs).map_err(Problem::failed)?;
+    tauri::async_runtime::spawn_blocking(move || config::write_atomic(&path, &data))
+        .await
+        .map_err(Problem::failed)?
+        .map_err(Problem::failed)
+}
+
 #[tauri::command]
 async fn set_play_remote_sound(state: tauri::State<'_, AppState>, on: bool) -> Result<(), Problem> {
     state.play_remote_sound.store(on, Ordering::Relaxed);
@@ -1442,6 +1475,7 @@ pub fn run() {
             wallpaper::account_save,
             wallpaper::os_wallpaper,
             set_play_remote_sound,
+            save_remote_preferences,
             host_state,
             read_terminal,
             virtual_display_gpus,

@@ -47,8 +47,15 @@ export interface QualitySettings {
  * desktop：一直跟着本机指针，从不锁定；
  * game：锁定本机指针、一直发相对移动，对方把光标画进画面里
  */
-export type MouseMode = "auto" | "desktop" | "game";
-export const MOUSE_MODES: MouseMode[] = ["auto", "desktop", "game"];
+export interface RemotePreferences {
+  newWindow: boolean;
+  showHud: boolean;
+  hudTransparency: number;
+  shortcutExceptions: number;
+}
+
+export type MouseMode = "auto" | "desktop" | "remote" | "game";
+export const MOUSE_MODES: MouseMode[] = ["auto", "remote", "desktop", "game"];
 
 export interface DisplayInfo {
   index: number;
@@ -827,6 +834,7 @@ export interface Backend {
   loadWallpaper(): Promise<Wallpaper>;
   saveWallpaper(value: Wallpaper): Promise<void>;
   savePlayRemoteSound?(on: boolean): Promise<void>;
+  saveRemotePreferences?(prefs: RemotePreferences): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
   onLangChanged(cb: (lang: Lang) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */

@@ -2,7 +2,7 @@
 // 桌面版的"我的设备"、软件光标和播放声音偏好保存在 config.toml 里；画面增强、本地光标、滚屏方式、悬浮条位置是这台电脑自己显示的偏好，
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, type RemotePreferences } from "./api";
 import { decoderSupport } from "./codec";
 import type { AppInfo, Codec, HostState, Problem, QualitySettings, Relay, RoutePolicy, SavedDevice, ServerConfig, ServerState, SessionLink, UpdateStatus } from "./api";
 import type { ExtensionChoice, ResolutionDraft } from "./connection-form";
@@ -134,6 +134,10 @@ interface State {
   controlCenterOpen: boolean;
   /** 是否在画面右下角显示性能监控浮窗 */
   showHud: boolean;
+  hudTransparency: number;
+  newWindow: boolean;
+  shortcutExceptions: number;
+  remoteSaveFailed: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -205,6 +209,7 @@ export function loadShowSelfDevice(): boolean {
 const injected = globalThis as {
   __AIRHAND_SOFTWARE_CURSOR__?: boolean | null;
   __AIRHAND_PLAY_REMOTE_SOUND__?: boolean;
+  __AIRHAND_REMOTE_PREFS__?: RemotePreferences | null;
   __AIRHAND_METAL_CODECS__?: unknown;
 };
 function loadToggle(key: string, saved: boolean | undefined, fallback: boolean): boolean {
@@ -283,7 +288,11 @@ let state: State = {
     : loadToggle(SOFTWARE_CURSOR_KEY, undefined, false),
   scrollStyle: loadScrollStyle(),
   controlCenterOpen: false,
-  showHud: loadHud(),
+  showHud: injected.__AIRHAND_REMOTE_PREFS__?.showHud ?? loadHud(),
+  hudTransparency: Math.min(100, injected.__AIRHAND_REMOTE_PREFS__?.hudTransparency ?? 20),
+  newWindow: injected.__AIRHAND_REMOTE_PREFS__?.newWindow ?? true,
+  shortcutExceptions: injected.__AIRHAND_REMOTE_PREFS__?.shortcutExceptions ?? 0,
+  remoteSaveFailed: false,
 };
 
 const listeners = new Set<() => void>();
@@ -294,17 +303,25 @@ function set(patch: Partial<State>) {
   for (const l of listeners) l();
 }
 
-/** 视频还要看窗口是否隐藏；声音、麦克风和手柄归属只跟随标签。 */
+/** 各窗口独立显示视频，声音、麦克风和手柄只交给当前操作的会话。 */
+let focusedWindow: string | undefined;
+
 function syncVisibility() {
+  const owner = state.sessions.find(s => s.id === focusedWindow && isDesktop(s) && !s.sessionWindow?.hidden);
   for (const s of state.sessions) {
-    if (isDesktop(s)) s.setVisible(state.view === "grid" || state.view === s.id, state.consoleHidden);
-    s.setForeground(state.view === s.id);
+    if (isDesktop(s)) {
+      const p = s.sessionWindow;
+      s.setVisible(!!p || state.view === "grid" || state.view === s.id, p ? p.hidden : state.consoleHidden);
+    }
+    s.setForeground(owner ? owner === s : state.view === s.id);
   }
 }
 
+export const inConsole = (s: Session) => !isDesktop(s) || !s.sessionWindow;
+
 /** 多屏总览标签：两台以上（桌面会话，终端不在总览里）才有意义；正在看的时候不消失 */
 export const showGrid = (st: State) => {
-  const n = st.sessions.filter(isDesktop).length;
+  const n = st.sessions.filter(inConsole).filter(isDesktop).length;
   return n >= 2 || (st.view === "grid" && n > 0);
 };
 
@@ -405,14 +422,51 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
 
 /** 标签栏从左到右的顺序（设置不是标签） */
 export function tabOrder(st: State = state): View[] {
-  return ["home", ...(showGrid(st) ? ["grid"] : []), ...st.sessions.map((s) => s.id)];
+  return ["home", ...(showGrid(st) ? ["grid"] : []), ...st.sessions.filter(inConsole).map((s) => s.id)];
 }
 
 /** 有几个控制端正在控制本机（标题栏、主页上提示） */
 export const controlledBy = (st: State) =>
   st.host?.available && st.host.runtime === "running" ? st.host.controllers.length : 0;
 
+let savingRemote: Promise<void> | undefined;
+let hudTimer: ReturnType<typeof setTimeout> | undefined;
+function saveRemote() {
+  clearTimeout(hudTimer);
+  hudTimer = undefined;
+  if (!api.saveRemotePreferences) return;
+  const { newWindow, showHud, hudTransparency, shortcutExceptions } = state;
+  const write = api.saveRemotePreferences({ newWindow, showHud, hudTransparency, shortcutExceptions });
+  savingRemote = write;
+  const done = (failed: boolean) => {
+    if (savingRemote !== write) return;
+    savingRemote = undefined;
+    if (state.remoteSaveFailed !== failed) set({ remoteSaveFailed: failed });
+  };
+  void write.then(() => done(false), () => done(true));
+}
+
 export const store = {
+  pendingRemoteSave: () => {
+    if (hudTimer !== undefined) saveRemote();
+    return savingRemote;
+  },
+  setNewWindow: (newWindow: boolean) => {
+    set({ newWindow });
+    saveRemote();
+  },
+  setHudTransparency: (value: number) => {
+    const hudTransparency = Math.min(100, Math.max(0, Math.round(value)));
+    if (!Number.isFinite(value) || state.hudTransparency === hudTransparency) return;
+    set({ hudTransparency });
+    // 拖动时实时预览，停下后只写一次。关窗前 pendingRemoteSave 会立即写入。
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(saveRemote, 180);
+  },
+  setShortcutExceptions: (shortcutExceptions: number) => {
+    set({ shortcutExceptions });
+    saveRemote();
+  },
   get: () => state,
   subscribe: (fn: () => void) => {
     listeners.add(fn);
@@ -427,9 +481,21 @@ export const store = {
   setConsoleHidden: (consoleHidden: boolean) => {
     if (consoleHidden !== state.consoleHidden) set({ consoleHidden });
   },
+  syncVisibility,
+  focusWindow: (id?: string) => {
+    if (id === focusedWindow) return;
+    focusedWindow = id;
+    syncVisibility();
+  },
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();
-    const isSession = state.sessions.some((s) => s.id === view);
+    const target = state.sessions.find((s) => s.id === view);
+    if (target && isDesktop(target) && target.sessionWindow) {
+      target.sessionWindow.focus();
+      return;
+    }
+    const isSession = !!target;
+    if (isSession) focusedWindow = undefined;
     set({
       view: isSession || view === "grid" ? view : "home",
       immersive: isSession ? state.immersive : false,
@@ -444,6 +510,7 @@ export const store = {
     if (showHud === state.showHud) return;
     saveLocal(HUD_KEY, showHud ? "1" : "0");
     set({ showHud });
+    saveRemote();
   },
   setImmersive: (immersive: boolean) => {
     set({ immersive });
@@ -519,14 +586,17 @@ export const store = {
     set({ view: ok ? back : "home" });
   },
   /** 连上了：清空控制码，保留画质。连续打开仅观看会话时不能自动切回控制。 */
-  add: (s: Session) =>
+  add: (s: Session) => {
+    const detached = !inConsole(s);
+    focusedWindow = detached ? s.id : undefined;
     set({
       sessions: [...state.sessions, s],
-      view: s.id,
+      view: detached ? "home" : s.id,
       draft: { ...emptyDraft(), preset: state.draft.preset, resolution: state.draft.resolution,
         mode: isDesktop(s) && (s.initialMode === "viewOnly" || s.extension) ? s.initialMode : "desktop" },
       recent: state.recent.filter((r) => !sameDevice(r, s) || r.mode !== sessionMode(s)),
-    }),
+    });
+  },
   /** 关闭会话标签（断开连接）。和浏览器一样，关掉当前标签后显示右边的，没有就显示左边的 */
   remove: (id: string) => {
     const idx = state.sessions.findIndex((s) => s.id === id);
@@ -541,20 +611,22 @@ export const store = {
       ...state.recent.filter((r) => !sameDevice(r, s) || r.mode !== mode),
     ].slice(0, MAX_RECENT);
     let { view } = state;
-    if (view === id || (view === "grid" && !sessions.some(isDesktop))) {
-      view = sessions[idx]?.id ?? sessions[idx - 1]?.id ?? "home";
+    if (focusedWindow === id) focusedWindow = undefined;
+    if (view === id || (view === "grid" && !sessions.filter(inConsole).some(isDesktop))) {
+      view = sessions.slice(idx).find(inConsole)?.id ?? sessions.slice(0, idx).reverse().find(inConsole)?.id ?? "home";
     }
     const servers = activeLinks(state.servers, state.selectedServer, sessions);
     set({ sessions, servers, view, recent, immersive: view === state.view ? state.immersive : false });
   },
   /** 拖动标签：把会话移到第 `to` 个（只在会话之间排序） */
   move: (id: string, to: number) => {
-    const from = state.sessions.findIndex((s) => s.id === id);
-    if (from < 0 || from === to || to < 0 || to >= state.sessions.length) return;
-    const sessions = [...state.sessions];
-    const [s] = sessions.splice(from, 1);
-    sessions.splice(to, 0, s);
-    set({ sessions });
+    const tabs = state.sessions.filter(inConsole);
+    const from = tabs.findIndex((s) => s.id === id);
+    if (from < 0 || from === to || to < 0 || to >= tabs.length) return;
+    const [s] = tabs.splice(from, 1);
+    tabs.splice(to, 0, s);
+    let i = 0;
+    set({ sessions: state.sessions.map((item) => inConsole(item) ? tabs[i++] : item) });
   },
   /** 切到相邻的标签（循环） */
   cycle: (delta: number) => {

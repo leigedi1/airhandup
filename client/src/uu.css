@@ -2180,6 +2180,9 @@
 }
 
 .uu-stats-popover {
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -2308,3 +2311,52 @@
   color: var(--text-3);
   line-height: 1.35;
 }
+
+/* 独立会话窗口共用控制中心与全屏悬浮栏。 */
+.popout.session-window { display: flex; flex-direction: column; }
+.session-window .session-loading {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  color: var(--muted);
+}
+.session-window .toolbar:not(.floating-bar) { min-height: 38px; }
+.session-key-status {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  left: 12px;
+  pointer-events: none;
+}
+.hud-transparency {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.uu-stats-popover .hud-transparency { padding: 0; }
+.hud-transparency:has(input:disabled) { opacity: .55; }
+.hud-transparency input { width: 100%; margin: 0; accent-color: var(--primary); }
+.hud-transparency span:last-child { text-align: right; }
+.peripheral-options > summary { cursor: pointer; list-style: none; justify-content: flex-start; }
+.peripheral-options > summary > span { flex: 1; }
+.peripheral-options > summary small { white-space: normal; text-align: right; }
+.peripheral-options > summary::-webkit-details-marker { display: none; }
+.peripheral-options > summary small { margin-left: auto; color: var(--muted); }
+.peripheral-options[open] > summary { background: var(--hover); }
+.peripheral-options > summary svg:last-child { transform: rotate(-90deg); }
+.peripheral-options[open] > summary svg:last-child { transform: rotate(0); }
+.peripheral-options .dd-item.mode {
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  line-height: 1.45;
+  padding: 8px 10px;
+  text-align: left;
+}
+.peripheral-options .mode small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.peripheral-options .mode[aria-pressed="true"] { color: var(--primary); background: var(--hover); }
+.peripheral-options .shortcut-modes { min-width: 0; }

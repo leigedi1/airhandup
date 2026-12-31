@@ -92,9 +92,9 @@ export class Popout {
    * 打开一个弹出窗口（要在用户操作里调用：浏览器只在点击这类操作里让开新窗口）。打不开（被拦住了）时为 null。
    * 返回时还没准备好，准备好了调用 onReady
    */
-  static open(title: string, app?: { width: number; height: number }): Popout | null {
+  static open(title: string, app?: { width: number; height: number }, session = false): Popout | null {
     // WebView2 不一定保留 features.size；给桌面端的 label 带原始像素，不用主窗口的 DPI 猜。
-    const prefix = app ? `popout-app-${app.width}x${app.height}-` : "popout-";
+    const prefix = session ? "popout-session-" : app ? `popout-app-${app.width}x${app.height}-` : "popout-";
     const label = `${prefix}${Date.now().toString(36)}-${(seq++).toString(36)}`;
     let features =
       api.kind === "desktop"
@@ -113,6 +113,22 @@ export class Popout {
       console.warn("can't open a popout window", e);
     }
     return win ? new Popout(label, win, title) : null;
+  }
+
+  /** Use the whole window for a single session, with its own screen and toolbar. */
+  prepareSession(title: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.onClosed = () => resolve(false);
+      this.onReady = () => {
+        this.onReady = null;
+        this.root.classList.add("session-window");
+        this.host.replaceChildren();
+        this.host.className = "session-loading";
+        this.host.textContent = title;
+        this.root.replaceChildren(this.host);
+        resolve(true);
+      };
+    });
   }
 
   /** 等新窗口的空白页加载完（WebView 新建的窗口可能还要再导航一次到 about:blank#label，在那之前放进去的东西会被冲掉） */
@@ -152,6 +168,20 @@ export class Popout {
     html.style.colorScheme = "dark";
     // 样式表：开发时是 <style>，打包后是 <link>（相对地址：换成绝对的，空白页的基准地址不一定是主窗口的）
     for (const el of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+      // about:blank 有时无法重新载入带 crossorigin 的打包样式。优先使用主窗口已解析的同源规则。
+      if (el instanceof HTMLLinkElement && el.sheet) {
+        try {
+          const css = Array.from(el.sheet.cssRules, (rule) => rule.cssText).join("\n");
+          if (css) {
+            const style = doc.createElement("style");
+            style.textContent = css;
+            doc.head.appendChild(style);
+            continue;
+          }
+        } catch {
+          // 跨源样式无法读取 cssRules，保留原来的链接。
+        }
+      }
       const copy = doc.importNode(el, true);
       if (el instanceof HTMLLinkElement) (copy as HTMLLinkElement).href = el.href;
       doc.head.appendChild(copy);

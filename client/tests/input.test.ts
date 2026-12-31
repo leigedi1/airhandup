@@ -1078,3 +1078,17 @@ test("长按 Esc 也能放开自动锁定（被控端光标隐藏着），点一
   assert.equal(input.locked, true);
   input.dispose();
 });
+
+test("被控端鼠标保持绝对定位，退出游戏模式后恢复原模式", () => {
+  const { canvas, locks } = fakeCanvas();
+  const input = new RemoteInput(canvas, () => true, () => {}, () => ({ x: 0, y: 0, stream: 0 }));
+  input.setMode("remote");
+  input.setRemoteCursorHidden(true);
+  assert.equal(input.relative, false);
+  assert.equal(locks.length, 0);
+  input.toggleGame();
+  input.toggleGame();
+  assert.equal(input.mode, "remote");
+  assert.equal(input.relative, false);
+  input.dispose();
+});

@@ -138,15 +138,39 @@ body,
 body {
   font-size: var(--type-body);
 }
-/* WebView2 冷启动时先画出不依赖图片和玻璃滤镜的首帧。React 挂载后自动让位。 */
-.os-win #root:empty::before {
-  content: "Airhand";
+/* React 首帧就绪后淡出，不阻塞初始化或交互。 */
+.startup { display: none; }
+.os-win .startup {
   display: grid;
-  place-content: center;
-  height: 100%;
-  color: var(--primary);
-  font-size: var(--type-title);
-  font-weight: 600;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  place-items: center;
+  background: #111417;
+  color: #fff;
+  pointer-events: none;
+}
+.startup-wordmark {
+  display: flex;
+  align-items: center;
+  font: 600 30px/1 "Segoe UI", sans-serif;
+  letter-spacing: -1.35px;
+}
+.startup-wordmark svg {
+  margin: 4px 0 0 1px;
+  transform-origin: left 70%;
+  animation: lift-up 430ms cubic-bezier(.2,.75,.26,1) both;
+}
+@keyframes lift-up {
+  0% { opacity: 0; transform: translate(-3px,6px) rotate(9deg); }
+  60% { opacity: 1; transform: translateY(-3px) rotate(-9deg); }
+  100% { transform: rotate(-4deg); }
+}
+.os-win #root:not(:empty) + .startup { animation: startup-out 140ms 320ms both; }
+@keyframes startup-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  .startup-wordmark svg { animation: none; transform: rotate(-4deg); }
+  .os-win #root:not(:empty) + .startup { display: none; }
 }
 button {
   font: inherit;

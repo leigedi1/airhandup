@@ -53,7 +53,7 @@ pub fn on_new_window(
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank()))
         // 和控制台共用 WebView 的环境（Windows）、配置（macOS）、关联的 webview（Linux），界面才能访问它
         .window_features(features)
-        .title("Airhand")
+        .title("Airhandup")
         .decorations(!application)
         .min_inner_size(min_w, min_h)
         .visible(false)
@@ -151,7 +151,8 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
     let same = |a: &Monitor, b: &Monitor| a.position() == b.position() && a.size() == b.size();
     let not_console = |m: &&Monitor| console.as_ref().is_none_or(|c| !same(m, c));
     let size = app_size(window.label());
-    let target = size.and(console.as_ref()).or_else(|| {
+    let same_screen = size.is_some() || window.label().starts_with("popout-session-");
+    let target = console.as_ref().filter(|_| same_screen).or_else(|| {
         monitors
             .iter()
             .filter(not_console)

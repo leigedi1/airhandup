@@ -6,6 +6,8 @@ import * as devices from "./devices";
 import { pageFullscreen } from "./keyboard-lock";
 import { localScreen } from "./local-screen";
 import { OS } from "./platform";
+import { Popout } from "./popout";
+import { t } from "./i18n";
 import { RemoteSession, type DesktopMode } from "./session";
 import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
 import type { TerminalSession } from "./terminal";
@@ -13,7 +15,7 @@ import type { TerminalSession } from "./terminal";
 export { fmtCode } from "./devices";
 
 /** 终端模块还在加载时也允许取消。每次尝试有独立标识，旧结果不能覆盖新草稿。 */
-type Pending = { session?: Session };
+type Pending = { session?: Session; popup?: Popout };
 let pending: Pending | null = null;
 
 /**
@@ -78,7 +80,22 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   pending = attempt;
   let s: RemoteSession;
   try {
-    s = new RemoteSession(target, code, settings, saved, opts.pairing, mode, extension);
+    if (st.newWindow && api.kind === "desktop" && OS === "win" && mode !== "application") {
+      const popup = Popout.open(saved?.alias || saved?.name || devices.fmtCode(code), undefined, true);
+      if (popup) {
+        attempt.popup = popup;
+        const ready = await popup.prepareSession(t("common.connecting"));
+        if (pending !== attempt) return;
+        if (!ready) {
+          // A user closing the pending window cancels the attempt. A refused window falls back to the tab.
+          if (popup.win.closed) return cancelConnect();
+          attempt.popup = undefined;
+        } else {
+          popup.onClosed = () => { if (pending === attempt) cancelConnect(); };
+        }
+      }
+    }
+    s = new RemoteSession(target, code, settings, saved, opts.pairing, mode, extension, attempt.popup);
     if (opts.takeoverAccount) s.takeover(opts.takeoverAccount, false);
     attempt.session = s;
     await s.open();
@@ -88,6 +105,15 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   }
   if (pending !== attempt) return;
   pending = null;
+  if (s.sessionWindow) {
+    const popup = s.sessionWindow;
+    popup.root.replaceChildren();
+    popup.onClosed = () => store.remove(s.id);
+    popup.onFocus = () => store.focusWindow(s.id);
+    popup.onVisibilityChange = () => store.syncVisibility();
+    popup.onResize = () => s.refreshLayout();
+    popup.onChange = () => s.windowChanged();
+  }
   store.add(s);
   // 等对方上线的会话在连上时再记。
   if (s.sid !== null) rememberSession(s);
@@ -133,17 +159,20 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
 
 function failConnect(e: unknown) {
   const error = toProblem(e);
-  pending?.session?.dispose();
+  const attempt = pending;
   pending = null;
+  attempt?.session?.dispose();
+  attempt?.popup?.close();
   store.patchDraft({ busy: false, error, pairing: "" });
 }
 
 /** 放弃主页上正在进行的连接 */
 export function cancelConnect() {
   if (!pending) return;
-  const { session } = pending;
+  const { session, popup } = pending;
   pending = null;
   session?.dispose();
+  popup?.close();
   store.patchDraft({ busy: false, error: null, pairing: "" });
 }
 
@@ -301,7 +330,7 @@ export function trackAppearanceSave(task: Promise<void>) {
 
 /** 关闭前等待设备列表和外观写入。大图转换多留一点时间，但存储异常不能一直拦住关窗。 */
 const preferencesSaved = () => Promise.race([
-  Promise.allSettled([saving, ...appearanceSaves]),
+  Promise.allSettled([saving, store.pendingRemoteSave(), ...appearanceSaves]),
   new Promise((r) => setTimeout(r, appearanceSaves.size ? 5000 : 1500)),
 ]);
 
@@ -332,7 +361,7 @@ export function allowClose(): boolean {
     store.setConfirm({ kind: "close", sessions: n });
     return false;
   }
-  if (unsaved > 0 || appearanceSaves.size > 0) {
+  if (unsaved > 0 || appearanceSaves.size > 0 || store.pendingRemoteSave()) {
     void preferencesSaved().then(() => api.frame?.destroy());
     return false;
   }

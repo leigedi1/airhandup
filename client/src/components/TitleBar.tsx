@@ -1,3 +1,4 @@
+import { HudControls } from "./HudControls";
 // Adaptive UU Remote-style top bar / window titlebar.
 // Home/Settings mode: Brand + background session pills + connect (+) + status + settings + window controls.
 // Active session mode: Logo + device name + shield + browser-style display/session tabs + (+) + signal/timer + mic + Control Center + window controls.
@@ -9,6 +10,7 @@ import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
 import {
   controlledBy,
+  inConsole,
   isBuiltinServer,
   isDesktop,
   serverStatus,
@@ -90,7 +92,6 @@ export function useSessionElapsed(s: RemoteSession | undefined): string {
 export function SignalTimer({ s }: { s: RemoteSession }) {
   useSession(s);
   const elapsed = useSessionElapsed(s);
-  const showHud = useStore((st) => st.showHud);
   const appVer = useStore((st) => st.app?.version ?? "1.0.0");
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -103,11 +104,12 @@ export function SignalTimer({ s }: { s: RemoteSession }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    const owner = ref.current?.ownerDocument.defaultView ?? window;
+    owner.addEventListener("pointerdown", onDown, true);
+    owner.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      owner.removeEventListener("pointerdown", onDown, true);
+      owner.removeEventListener("keydown", onKey);
     };
   }, [open]);
 
@@ -161,15 +163,7 @@ export function SignalTimer({ s }: { s: RemoteSession }) {
             <div className="uu-sp-row"><span>编码模式：</span><span>{s.encoder ? CODEC_LABEL[s.encoder.codec] : "—"}</span></div>
           </div>
           <div className="uu-sp-sep" />
-          <label className="uu-sp-toggle">
-            <span>右下角性能浮窗</span>
-            <input
-              type="checkbox"
-              className="switch"
-              checked={showHud}
-              onChange={(e) => store.setShowHud(e.target.checked)}
-            />
-          </label>
+          <HudControls compact />
         </div>
       )}
     </div>
@@ -178,7 +172,7 @@ export function SignalTimer({ s }: { s: RemoteSession }) {
 
 export function TitleBar() {
   const view = useStore((s) => s.view);
-  const sessions = useStore((s) => s.sessions);
+  const sessions = useStore((s) => s.sessions).filter(inConsole);
   const active = sessions.find((s) => s.id === view);
 
   if (active) {

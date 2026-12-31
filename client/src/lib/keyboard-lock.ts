@@ -5,7 +5,38 @@ export const SHORTCUT_MODES = ["local", "fullscreen", "focus"] as const;
 export type ShortcutMode = (typeof SHORTCUT_MODES)[number];
 export type ShortcutStatus = "off" | "locked" | "failed";
 
-type Keyboard = { lock(): Promise<void>; unlock(): void };
+// Keyboard Lock 以物理键为单位。只把保留给本机的组合键对应的键从锁定列表中移除。
+// 普通 Tab、空格等仍由画面的 keydown 正常处理。
+export const LOCAL_SHORTCUTS = [
+  { bit: 1, label: "Win", keys: ["MetaLeft", "MetaRight"] },
+  { bit: 2, label: "Alt + Tab", keys: ["Tab"] },
+  { bit: 4, label: "Alt + F4", keys: ["F4"] },
+  { bit: 8, label: "Alt / Ctrl + Esc", keys: ["Escape"] },
+  { bit: 16, label: "Alt + Space", keys: ["Space"] },
+] as const;
+export const ALL_LOCAL = LOCAL_SHORTCUTS.reduce((mask, item) => mask | item.bit, 0);
+
+export function keepLocal(mask: number, e: Pick<KeyboardEvent, "code" | "altKey" | "ctrlKey" | "metaKey">) {
+  if (mask & 1 && (e.metaKey || e.code === "MetaLeft" || e.code === "MetaRight")) return true;
+  if (e.code === "Escape") return !!(mask & 8) && (e.altKey || e.ctrlKey);
+  if (!e.altKey || e.ctrlKey) return false; // AltGr
+  return (e.code === "Tab" && !!(mask & 2)) || (e.code === "F4" && !!(mask & 4)) ||
+    (e.code === "Space" && !!(mask & 16));
+}
+
+function captureCodes(mask: number) {
+  const excluded = new Set<string>(LOCAL_SHORTCUTS.filter((item) => mask & item.bit).flatMap((item) => item.keys));
+  return [
+    "MetaLeft", "MetaRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight",
+    "Tab", "Escape", "Space", "Enter", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown",
+    "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PrintScreen", "Backquote",
+    ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (c) => "Key" + c),
+    ...Array.from("0123456789", (c) => "Digit" + c),
+    ...Array.from({ length: 12 }, (_, i) => "F" + (i + 1)),
+  ].filter((code) => !excluded.has(code));
+}
+
+type Keyboard = { lock(codes?: string[]): Promise<void>; unlock(): void };
 const pages = new WeakMap<Document, PageFullscreen>();
 
 export function pageFullscreen(doc: Document) {
@@ -21,6 +52,7 @@ class PageFullscreen {
   private readonly doc: Document;
   private readonly keyboard?: Keyboard;
   private immersive = false;
+  private exceptions = 0;
   /** 点过画面才为窗口模式请求网页全屏。短暂失焦只解键盘锁，不用再点一次。 */
   private windowed = false;
   private entering?: Promise<void>;
@@ -86,7 +118,7 @@ class PageFullscreen {
   private syncLock() {
     if (!this.focused || !this.doc.fullscreenElement || !(this.immersive || this.windowed)) return this.unlock();
     if (this.request || !this.keyboard) return;
-    const request = this.keyboard.lock();
+    const request = this.exceptions ? this.keyboard.lock(captureCodes(this.exceptions)) : this.keyboard.lock();
     this.request = request;
     // 失焦时 unlock() 也取消尚未完成的请求；旧请求的结果不能覆盖新会话。
     void request.then(() => {
@@ -111,8 +143,9 @@ class PageFullscreen {
   }
 
   /** 只给当前可操作的画面（或终端）绑定。切换标签时先解绑旧画面。 */
-  bind(screen: HTMLElement, mode: ShortcutMode, notify?: (status: ShortcutStatus) => void) {
+  bind(screen: HTMLElement, mode: ShortcutMode, notify?: (status: ShortcutStatus) => void, exceptions = 0) {
     this.unbind?.();
+    this.exceptions = exceptions;
     if (mode === "local") return () => {};
     const doc = this.doc;
     const win = doc.defaultView!;

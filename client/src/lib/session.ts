@@ -66,7 +66,8 @@ import { watchLocalScreen } from "./local-screen";
 import { RemoteInput } from "./input";
 import { t } from "./i18n";
 import type { Cursor, CursorShape } from "./cursor";
-import type { ShortcutMode } from "./keyboard-lock";
+import { ALL_LOCAL, keepLocal, type ShortcutMode } from "./keyboard-lock";
+import { OS } from "./platform";
 import { gamepads, MAX_PADS, type GamepadTarget } from "./gamepad";
 import type { AvSyncStats } from "./avsync";
 import { bestCodec, codecUsable } from "./codec";
@@ -407,6 +408,7 @@ export class RemoteSession implements GamepadTarget {
   private cursorVisible = true;
   /** 被控端的光标已经画在画面里了（软件光标）：鼠标照常用绝对坐标，本地光标显不显示看设置（store 的 localCursor） */
   private cursorInFrame = false;
+  readonly sessionWindow?: Popout;
 
   /**
    * `saved`：我的设备里记着的这台电脑。带着上次的重连凭证连，对方不在线时等它上线（见 [`open`]），
@@ -420,7 +422,9 @@ export class RemoteSession implements GamepadTarget {
     pairing?: string | null,
     mode: DesktopMode = "desktop",
     extension?: ExtensionChoice,
+    sessionWindow?: Popout,
   ) {
+    this.sessionWindow = sessionWindow;
     this.server = target.server;
     this.link = target.link;
     this.initialMode = this.mode = mode;
@@ -449,7 +453,7 @@ export class RemoteSession implements GamepadTarget {
       }
     }
     this.pairing = pairing ?? null;
-    this.screen = document.createElement("div");
+    this.screen = sessionWindow?.screen ?? document.createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
     const first = this.newCanvas(null);
@@ -517,6 +521,13 @@ export class RemoteSession implements GamepadTarget {
       this.applyCursor();
       this.emit();
     };
+    if (OS === "win" && api.kind === "desktop" && this.mode === "desktop") {
+      input.keepLocalShortcut = (e) => {
+        const local = this.shortcutMode === "local" ||
+          (this.shortcutMode === "fullscreen" && !screen.ownerDocument.fullscreenElement);
+        return keepLocal(local ? ALL_LOCAL : store.get().shortcutExceptions, e);
+      };
+    }
     input.shouldSwapCtrlCommand = () => this.hostPlatform === "mac" && this.swapCtrlCommand;
     input.shouldSyncCapsLock = () => this.hostPlatform === "windows" && !this.application;
     // 让对方"释放所有按键"时它也把手柄放回了原位：之后重新发一遍手柄现在的样子（按着不动的也得告诉它）
@@ -837,6 +848,12 @@ export class RemoteSession implements GamepadTarget {
     for (const name of [...this.popouts.keys()]) this.dropPopout(name);
     for (const p of this.opening.values()) p.close();
     this.opening.clear();
+    if (this.sessionWindow) {
+      this.sessionWindow.onClosed = null;
+      this.sessionWindow.onFocus = this.sessionWindow.onChange = this.sessionWindow.onResize = null;
+      this.sessionWindow.onVisibilityChange = null;
+      this.sessionWindow.close();
+    }
     this.emit();
   }
 
@@ -1150,10 +1167,10 @@ export class RemoteSession implements GamepadTarget {
       && this.hostPlatform !== "android" && this.hostPlatform !== "ios";
     // 键盘锁定也能让网页全屏。光标只看各自窗口的全屏状态，不看 document.fullscreenElement。
     const apply = (input: RemoteInput, fullscreen: boolean, scaleOf: () => number) => {
-      const software = desktop && input.mode !== "game" && (softwareCursor === "fullscreen" ? fullscreen : softwareCursor);
+      const software = desktop && input.mode !== "game" && input.mode !== "remote" && (softwareCursor === "fullscreen" ? fullscreen : softwareCursor);
       input.cursor.set(this.cursorFor(input, scaleOf), software);
     };
-    apply(this.input, immersive, () => this.streamScale(this.mainStreams[0] ?? 0));
+    apply(this.input, this.sessionWindow?.fullscreen ?? immersive, () => this.streamScale(this.mainStreams[0] ?? 0));
     for (const d of this.popouts.values()) {
       const i = this.canvasHome.indexOf(d.popout);
       apply(d.input, d.popout.fullscreen, () => this.streamScale(Math.max(0, i)));
@@ -1163,6 +1180,7 @@ export class RemoteSession implements GamepadTarget {
   /** 一个画面上的本机指针：`input` 是这个画面上的鼠标，`scaleOf` 量出对方的一个物理像素在这里是几个 CSS 像素 */
   private cursorFor(input: RemoteInput, scaleOf: () => number): Cursor {
     if (this.viewOnly) return "default";
+    if (input.mode === "remote") return "none";
     if (this.extensionState === "on") return "none"; // 电脑的真实指针已经画在画面里
     // 游戏模式：光标在画面里（对方画的），本机指针锁定着不显示；没锁定时显示一个普通的指针，好去点画面、点工具栏
     if (input.mode === "game") return input.relative ? "none" : "default";
@@ -1215,7 +1233,8 @@ export class RemoteSession implements GamepadTarget {
     const root = host.closest<HTMLElement>(".session-view");
     if (root && store.get().softwareCursor) this.input.cursor.attach(root);
     this.scroller.attach(host);
-    this.resizeObs = new ResizeObserver(() => this.layout());
+    const Observer = (host.ownerDocument.defaultView ?? window).ResizeObserver;
+    this.resizeObs = new Observer(() => this.layout());
     this.resizeObs.observe(host);
     this.layout();
   }
@@ -1388,7 +1407,7 @@ export class RemoteSession implements GamepadTarget {
   private layoutMain(): boolean {
     const host = this.hostEl;
     if (!host) return false;
-    const dpr = devicePixelRatio || 1;
+    const dpr = this.sessionWindow?.dpr ?? (devicePixelRatio || 1);
     const r = host.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) this.viewport = { w: Math.floor(r.width * dpr), h: Math.floor(r.height * dpr) };
     // 两种适应窗口的布局相同；固定倍率不受窗口大小限制。
@@ -1544,7 +1563,7 @@ export class RemoteSession implements GamepadTarget {
 
   /** 一路画面的新 canvas，放进 `home`（null = 主窗口）的画面里，还没交给 Worker */
   private newCanvas(home: Popout | null): HTMLCanvasElement {
-    const c = (home?.doc ?? document).createElement("canvas");
+    const c = (home?.doc ?? this.screen.ownerDocument ?? document).createElement("canvas");
     c.className = "remote-canvas";
     c.width = 16;
     c.height = 9;
@@ -2099,7 +2118,7 @@ export class RemoteSession implements GamepadTarget {
     // 游戏模式：让对方把光标画进画面里（本机指针锁定着、不显示，看到的就是对方真实的光标）。它跟着鼠标模式走，
     // 不算画质：保存的画质里就算带着也不用
     delete s.drawCursor;
-    if (this.viewOnly || this.input.mode === "game") s.drawCursor = true;
+    if (this.viewOnly || this.input.mode === "game" || this.input.mode === "remote") s.drawCursor = true;
     delete s.videoPaused;
     if (this.videoMode === "paused") s.videoPaused = true;
     if (this.videoMode !== "active" && s.fps > BACKGROUND_FPS) {
@@ -2590,7 +2609,13 @@ export class RemoteSession implements GamepadTarget {
       && (!this.extension || this.extensionState === "on") && (!this.application || this.appInteractive);
   }
 
-  /** 鼠标模式（见 input.ts） */
+  /** 独立窗口切换全屏时更新画面、指针和控制栏。 */
+  windowChanged() {
+    this.applyCursor();
+    this.layout();
+    this.emit();
+  }
+
   get mouseMode(): MouseMode { return this.input.mode; }
   /** 本机指针锁定在画面上了 */
   get pointerLocked(): boolean { return this.input.locked; }

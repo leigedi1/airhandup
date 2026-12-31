@@ -458,6 +458,8 @@ function GeneralPage() {
   const playRemoteSound = useStore((s) => s.playRemoteSound);
   const showSelfDevice = useStore((s) => s.showSelfDevice);
   const soundSaveFailed = useStore((s) => s.soundSaveFailed);
+  const newWindow = useStore(s => s.newWindow);
+  const saveFailed = useStore(s => s.remoteSaveFailed);
   const web = api.kind === "web";
   return (
     <>
@@ -469,6 +471,18 @@ function GeneralPage() {
         <WallpaperPicker />
       </Group>
       <Group title={t("settings.preferences")}>
+        {!web && OS === "win" && (
+          <Row title={t("settings.remoteWindow")} desc={saveFailed ? <span role="alert">{t("settings.remoteSaveFailed")}</span> : undefined}>
+            <div className="segmented" role="group" aria-label={t("settings.remoteWindow")}>
+              {[true, false].map(separate => (
+                <button type="button" key={String(separate)} aria-pressed={separate === newWindow}
+                  className={separate === newWindow ? "active" : ""} onClick={() => store.setNewWindow(separate)}>
+                  {t(separate ? "settings.newWindow" : "settings.currentWindow")}
+                </button>
+              ))}
+            </div>
+          </Row>
+        )}
         <Row title={t("toolbar.position")} desc={t("toolbar.hint")}>
           <ToolbarPositionPicker />
         </Row>

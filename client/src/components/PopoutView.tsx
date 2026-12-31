@@ -12,6 +12,7 @@ import { isDesktop, useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconPopIn, IconWarn } from "./Icons";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SystemShortcuts } from "./SystemShortcuts";
+import { SessionView } from "./SessionView";
 import { ApplicationStatus } from "./ApplicationPanel";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { RouteIndicator } from "./Route";
@@ -30,8 +31,12 @@ export function Popouts() {
 
 function SessionPopouts({ s }: { s: RemoteSession }) {
   useSession(s);
+  const title = useSessionTitle(s);
+  const popup = s.sessionWindow;
+  useEffect(() => popup?.setTitle(title), [popup, title]);
   return (
     <>
+      {popup && !popup.closed && createPortal(<SessionView s={s} />, popup.root, popup.label)}
       {s.popoutWindows.map(({ display, popout, gamePaused }) =>
         createPortal(
           <PopoutView s={s} p={popout} display={display} gamePaused={gamePaused} />,
