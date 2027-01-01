@@ -94,9 +94,9 @@ class AirhandApp : Application() {
         hostCodes = HostCodeStore(this)
         pairing = PairingStore(this)
         games = GameStore(this, primary)
+        account = AccountStore(this)
         controller = selectedController()
         clipboard = Clipboard(this)
-        account = AccountStore(this)
         updater = Updater(this, settings)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
