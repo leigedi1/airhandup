@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import app.airhand.android.core.AccountStore
 import app.airhand.android.core.Native
+import app.airhand.android.core.OsKind
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
 import app.airhand.android.data.DeviceStore
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -56,8 +59,69 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     /** watchDevices 只更新 Rust 本地订阅，不等待网络。在锁内提交，避免新旧列表乱序。 */
     private fun refreshPresenceLocked() {
         val active = handle != 0L && foreground && _server.value == ServerState.Connected
-        val command = presence.replace(if (active) devices.flow.value else emptyList()) ?: return
+        val command = presence.replace(if (active) devices.flow.value else emptyList())
+        syncPrivacyLocked(active)
+        if (command == null) return
         if (handle != 0L) Native.ctlCall(handle, command.toString())
+    }
+
+    // 查询不占用设备操作队列。取消时即使旧 JNI 调用还在返回，也不能覆盖新指令的结果。
+    private val privacyReads = mutableMapOf<String, Job>()
+    private val privacyKeys = mutableMapOf<String, String>()
+    private val privacySlots = Semaphore(2)
+    private val _privacy = MutableStateFlow<Map<String, DevicePrivacy>>(emptyMap())
+    internal val privacy = _privacy.asStateFlow()
+
+    private fun invalidatePrivacyLocked(id: String) {
+        privacyReads.remove(id)?.cancel()
+        privacyKeys.remove(id)
+        _privacy.value -= id
+    }
+
+    private fun syncPrivacyLocked(active: Boolean) {
+        val candidates = if (!active) emptyMap() else devices.flow.value.filter {
+            it.server.equals(address, true) && !it.hostKey.isNullOrBlank() &&
+                (OsKind.of(it.hostOs) == OsKind.WINDOWS || OsKind.of(it.hostOs) == OsKind.MAC)
+        }.associateBy { it.id }
+        val online = devicePresence.value
+        for (id in privacyKeys.keys.toList()) {
+            val d = candidates[id]
+            if (d == null || d.hostKey != privacyKeys[id] || online[d.code] == false) {
+                invalidatePrivacyLocked(id)
+            }
+        }
+        for (d in candidates.values) {
+            if (online[d.code] == true && d.id !in privacyKeys) refreshPrivacy(d)
+        }
+    }
+
+    internal fun refreshPrivacy(device: SavedDevice) = synchronized(lock) {
+        val h = handle
+        val id = device.id
+        val key = device.hostKey ?: return@synchronized
+        val parent = presenceJob ?: return@synchronized
+        if (h == 0L || !foreground || _server.value != ServerState.Connected ||
+            device.code in _pendingActions.value || !device.server.equals(address, true) ||
+            devices.flow.value.none { it.id == id && it.hostKey == key }
+        ) return@synchronized
+        if (privacyKeys[id] != key) invalidatePrivacyLocked(id)
+        if (id in privacyReads) return@synchronized
+        privacyKeys[id] = key
+        privacyReads[id] = CoroutineScope(parent + Dispatchers.IO).launch {
+            privacySlots.withPermit {
+                ensureActive()
+                val reply = runCatching {
+                    JSONObject(Native.ctlCall(h, Commands.privacyStatus(device).toString()))
+                }.getOrNull()
+                synchronized(lock) {
+                    ensureActive()
+                    privacyReads.remove(id)
+                    if (handle == h && foreground && privacyKeys[id] == key) {
+                        _privacy.value += id to DevicePrivacy.parse(reply)
+                    }
+                }
+            }
+        }
     }
 
     private val _hostOnline = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -81,6 +145,9 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
             if (handle == 0L || server.value != ServerState.Connected) return Problem("notConnected")
             if (device.code in _pendingActions.value) return Problem("hostBusy")
             _pendingActions.value += device.code
+            if (action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF) {
+                invalidatePrivacyLocked(device.id)
+            }
             acquire()
             handle
         }
@@ -108,6 +175,9 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         } finally {
             synchronized(lock) {
                 _pendingActions.value -= device.code
+                if (action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF) {
+                    refreshPrivacy(device)
+                }
                 release()
             }
         }
@@ -199,7 +269,10 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
                     }
                 }
                 "devicePresence" -> synchronized(lock) {
-                    if (handle == h) presence.snapshot(e)
+                    if (handle == h && foreground && _server.value == ServerState.Connected) {
+                        presence.snapshot(e)
+                        syncPrivacyLocked(true)
+                    }
                 }
                 "hostOnline" -> _hostOnline.tryEmit(e.optInt("code").toString())
                 // 第一次连上服务器：记下它的证书指纹（不重新连接）

@@ -339,7 +339,15 @@ async fn run(
     mut cmds: mpsc::UnboundedReceiver<HostCmd>,
 ) {
     // 上次意外退出时虚拟显示器还启用着、防窥撤下的本机显示器还没放回来：先恢复，再接会话
-    let _ = tokio::task::spawn_blocking(virtual_display::recover).await;
+    let _ = tokio::task::spawn_blocking({
+        #[cfg(windows)]
+        let host = gate.clone();
+        move || {
+            virtual_display::recover();
+            #[cfg(windows)]
+            virtual_display::restore_persistent_privacy(&host);
+        }
+    }).await;
     let events = Arc::new(TrayStatus {
         hub,
         gate: gate.clone(),

@@ -189,6 +189,7 @@ export default {
   "lockOnEnd.hint": "控制端断开后锁定这台电脑（断线的话等它重连 30 秒），防窥模式也随之退出",
   "usbKeyboardMouse.title": "优先使用 USB HID 键鼠",
   "usbKeyboardMouse.hint": "需要 usbip-win2。若断开远程后游戏里的手柄失灵，可关闭此项，改用兼容输入，不再插拔虚拟键鼠。所有控制端断开后，下次连接生效。",
+  "privacySettings.exitHint": "键鼠被停用时，在本机 3 秒内连按 5 次 Esc 可锁屏并退出防窥。",
   "privacySettings.policyHint": "防窥会隐藏本机桌面，默认停用本机键盘和鼠标。选择“禁止使用”会立即退出防窥。",
   "privacySettings.disabled": "禁止使用",
   "privacySettings.manual": "手动开启",

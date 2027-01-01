@@ -84,10 +84,10 @@ pub(super) fn run() -> Result<()> {
     let prefer_usb = HUB.wants.lock().unwrap().saver_usb;
     let image = image_path().and_then(|path| load_image(&path));
     desktop::follow();
-    ensure!(
-        desktop::user_desktop(),
-        "unlock Windows before using the privacy screen"
-    );
+    if !desktop::user_desktop() {
+        // 创建窗口前恰好切到登录界面。保留请求，交给管理线程等解锁。
+        return Ok(());
+    }
     let mut cover = cover::Cover::new(image)?;
     let mut blocker: Option<Blocker> = None;
     let mut wake = true;
@@ -103,9 +103,9 @@ pub(super) fn run() -> Result<()> {
         // 安全桌面不在屏保保护范围内。保留原来的窗口，切回来时桌面仍盖着，不在安全桌面展示用户图片。
         let active = desktop::user_desktop();
         // 低级钩子拿不到 HID 设备身份。只有本机同意、普通桌面有控制端且设备就绪时才撤钩子。
-        // 设备掉线、等待重连或切换到安全桌面时恢复拦截。探测和装卸钩子都不能持有 HUB 锁。
+        // 设备掉线或等待重连时恢复拦截，登录和 UAC 界面留给本机。探测和装卸钩子都不能持有 HUB 锁。
         let screen_only = prefer_usb && connected && active && input::usb_ready();
-        if screen_only {
+        if screen_only || !active {
             blocker = None;
         } else if let Some(b) = &blocker {
             ensure!(b.running(), "the local input hooks stopped");

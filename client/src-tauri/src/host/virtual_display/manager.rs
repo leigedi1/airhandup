@@ -132,6 +132,17 @@ fn run() {
         if requested.is_none() || !live {
             layout_wait = None;
         }
+        // 常驻请求可早于 Windows 用户登录。安全桌面留给本机，解锁后再启用。
+        if (screen || wants.privacy) && !stopping {
+            desktop::follow();
+            if !desktop::user_desktop() {
+                if screen || (!plan.isolated && blocker.is_none() && !wants.sessions) {
+                    wait(BUSY);
+                    continue;
+                }
+                wants.privacy = false;
+            }
+        }
         if !wants.privacy || !usable {
             blocker = None;
         }
@@ -631,7 +642,7 @@ fn run() {
                 mode_set = false;
                 bump();
             }
-            let on = plan.isolated && step == Step::Idle && w.privacy(now) && !w.active_saver;
+            let on = wants.privacy && plan.isolated && step == Step::Idle && w.privacy(now) && !w.active_saver;
             if w.on != on {
                 w.on = on;
                 if on {

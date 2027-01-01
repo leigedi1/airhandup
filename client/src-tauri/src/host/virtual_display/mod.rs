@@ -173,6 +173,8 @@ struct Wanted {
     policy: PrivacyPolicy,
     /// 控制端“更多”菜单里打开的常驻防窥开关。优先级高于自动防窥，断开连接也不会关闭。
     persistent_privacy: bool,
+    /// 磁盘上还留有手动请求。启动失败时允许从手机取消，不等于已经生效。
+    remembered: bool,
     /// 打开了防窥的会话
     holders: HashSet<u64>,
     /// 打开防窥的会话都结束了：接着开着，直到 [`release_privacy`]（最多到这个时刻，见模块说明）
@@ -233,6 +235,7 @@ impl Wanted {
         self.policy = policy;
         // 手动和自动之间切换不改变本次开关。禁止则马上撤销，包括等待重连的防窥。
         if policy == PrivacyPolicy::Disabled {
+            self.remembered = false;
             self.persistent_privacy = false;
             self.holders.clear();
             self.linger = None;
@@ -841,10 +844,16 @@ impl Lease {
 
     /// 控制端手动打开 / 关闭防窥模式。
     pub fn set_privacy(&self, on: bool) {
+        let _update = PRIVACY_UPDATE.lock().unwrap();
         let mut w = HUB.wants.lock().unwrap();
+        let cancel = !on && w.remembered && w.sessions.contains(&self.session_id);
         w.set_privacy(self.session_id, on, Instant::now());
         publish(&w);
         w.poke();
+        drop(w);
+        if cancel {
+            forget_request();
+        }
     }
 
     /// 为这个会话申请 / 释放无线扩展屏。管理线程改显示设置，会话独立地确认自己能采集到它
@@ -986,8 +995,139 @@ pub fn release_privacy() {
     w.poke();
 }
 
+// 手动开关、恢复、撤销配对和本地退出按顺序生效。写配置时不持有显示管理器的锁。
+static PRIVACY_UPDATE: Mutex<()> = Mutex::new(());
+
+fn feedback(w: &Wanted) -> airhand_proto::session::DeviceActionStatus {
+    use airhand_proto::session::DeviceActionStatus as Status;
+    if w.policy == PrivacyPolicy::Disabled {
+        Status::Unavailable
+    } else if w.on && !w.stopping {
+        if w.persistent_privacy {
+            Status::PrivacyOn
+        } else {
+            Status::PrivacyTemporary
+        }
+    } else if w.persistent_privacy && !w.stopping {
+        Status::PrivacyPending
+    } else if w.remembered {
+        Status::PrivacyFailed
+    } else {
+        Status::PrivacyOff
+    }
+}
+
+pub(crate) fn privacy_feedback() -> airhand_proto::session::DeviceActionStatus {
+    feedback(&HUB.wants.lock().unwrap())
+}
+
+fn forget_request() -> bool {
+    #[cfg(windows)]
+    if HUB.wants.lock().unwrap().remembered {
+        if let Err(e) = crate::config::save_privacy_controller(None) {
+            tracing::warn!("cannot clear saved privacy request: {e:#}");
+            return false;
+        }
+        HUB.wants.lock().unwrap().remembered = false;
+    }
+    true
+}
+
+#[cfg(windows)]
+pub(super) fn restore_persistent_privacy(host: &std::sync::Arc<super::gate::DesktopGate>) {
+    use airhand_link::host::Gate;
+    use airhand_proto::session::DeviceActionStatus as Status;
+
+    let _update = PRIVACY_UPDATE.lock().unwrap();
+    let Some(key) = crate::config::privacy_controller() else {
+        return;
+    };
+    if !host.locally_paired(&key) || *host.view_only().borrow() {
+        return;
+    }
+    HUB.wants.lock().unwrap().remembered = true;
+    match apply_persistent_privacy(true) {
+        Status::Accepted => return,
+        Status::Unavailable => {}
+        status => {
+            tracing::warn!(?status, "could not restore privacy mode");
+            return;
+        }
+    }
+
+    // 启动时驱动可能还没就绪。只重试尚未受理的恢复请求，不延迟联网或覆盖后来的开关。
+    let weak = std::sync::Arc::downgrade(host);
+    let _ = std::thread::Builder::new()
+        .name("airhand-privacy-restore".into())
+        .spawn(move || {
+            for delay in [1, 2, 4, 8] {
+                std::thread::sleep(Duration::from_secs(delay));
+                let Some(host) = weak.upgrade() else { return };
+                let _update = PRIVACY_UPDATE.lock().unwrap();
+                let w = HUB.wants.lock().unwrap();
+                if !w.remembered || w.persistent_privacy || w.stopping || w.extending() {
+                    return;
+                }
+                drop(w);
+                if !host.locally_paired(&key) || *host.view_only().borrow()
+                    || crate::config::privacy_controller() != Some(key)
+                    || apply_persistent_privacy(true) != Status::Unavailable
+                {
+                    return;
+                }
+            }
+            tracing::warn!("privacy display still unavailable after startup");
+        });
+}
+
+#[cfg(windows)]
+fn local_privacy_exit() {
+    let _update = PRIVACY_UPDATE.lock().unwrap();
+    if !HUB.wants.lock().unwrap().privacy(Instant::now()) {
+        return;
+    }
+    // 本机能恢复键鼠，同时不能让旁人通过应急按键看到未锁定的桌面。
+    if !super::ending::lock_now() {
+        tracing::warn!("could not confirm lock screen, keeping privacy enabled");
+        return;
+    }
+    apply_persistent_privacy(false);
+    forget_request();
+}
+
 /// 由已配对控制端的“更多”菜单直接开关常驻防窥，不依赖远程桌面会话。
-pub(crate) fn set_persistent_privacy(on: bool) -> airhand_proto::session::DeviceActionStatus {
+pub(crate) fn set_persistent_privacy(
+    on: bool,
+    _key: &[u8; 32],
+    permitted: impl FnOnce() -> bool,
+) -> airhand_proto::session::DeviceActionStatus {
+    use airhand_proto::session::DeviceActionStatus as Status;
+    let _update = PRIVACY_UPDATE.lock().unwrap();
+    if !permitted() {
+        return Status::Unavailable;
+    }
+    let status = apply_persistent_privacy(on);
+    if status != Status::Accepted {
+        return status;
+    }
+    if !on && !forget_request() {
+        return Status::Failed;
+    }
+    #[cfg(windows)]
+    if on {
+        if let Err(e) = crate::config::save_privacy_controller(Some(_key)) {
+            tracing::warn!("cannot save privacy request: {e:#}");
+            if !HUB.wants.lock().unwrap().remembered {
+                clear_runtime_request();
+            }
+            return Status::Failed;
+        }
+        HUB.wants.lock().unwrap().remembered = true;
+    }
+    status
+}
+
+fn apply_persistent_privacy(on: bool) -> airhand_proto::session::DeviceActionStatus {
     use airhand_proto::session::DeviceActionStatus;
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -1039,6 +1179,12 @@ pub(crate) fn set_persistent_privacy(on: bool) -> airhand_proto::session::Device
 
 /// 清除常驻防窥（撤销配对、更换控制码或切到仅观看时）。
 pub(crate) fn clear_persistent_privacy() {
+    let _update = PRIVACY_UPDATE.lock().unwrap();
+    clear_runtime_request();
+    forget_request();
+}
+
+fn clear_runtime_request() {
     let mut w = HUB.wants.lock().unwrap();
     if w.persistent_privacy {
         w.persistent_privacy = false;
@@ -1303,6 +1449,26 @@ mod tests {
         w.sessions.insert(5);
         w.start_privacy(5, true, false, now);
         assert_eq!(w.holders, HashSet::from([5]));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn privacy_feedback_requires_a_live_display_and_separates_temporary_requests() {
+        use airhand_proto::session::DeviceActionStatus as Status;
+        let mut w = desktop(PrivacyPolicy::Manual);
+        assert_eq!(feedback(&w), Status::PrivacyOff);
+        w.remembered = true;
+        assert_eq!(feedback(&w), Status::PrivacyFailed);
+        w.set_persistent_privacy(true, Instant::now());
+        assert_eq!(feedback(&w), Status::PrivacyPending);
+        w.on = true;
+        assert_eq!(feedback(&w), Status::PrivacyOn);
+        w.persistent_privacy = false;
+        w.remembered = false;
+        w.holders.insert(1);
+        assert_eq!(feedback(&w), Status::PrivacyTemporary);
+        w.set_policy(PrivacyPolicy::Disabled);
+        assert_eq!(feedback(&w), Status::Unavailable);
     }
 
     #[cfg(any(windows, target_os = "macos"))]

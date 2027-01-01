@@ -843,7 +843,7 @@ function PrivacyGroup({ value, vdd, usbEnabled }: {
     <Group title={t("privacy.toggle")} foot={status && <span role="status">{status}</span>}>
       {value.policy != null && (
         <div className="row stack privacy-options">
-          <div className="row-desc" id={`${id}-policy-hint`}>{t("privacySettings.policyHint")}</div>
+          <div className="row-desc" id={`${id}-policy-hint`}>{t("privacySettings.policyHint")}{value.saver != null && <> {t("privacySettings.exitHint")}</>}</div>
           <LiquidChoices count={PRIVACY_POLICIES.length} index={PRIVACY_POLICIES.findIndex(([policy]) => value.policy === policy)}
             aria-label={t("privacy.toggle")} aria-describedby={`${id}-policy-hint`} aria-busy={busy}>
             {PRIVACY_POLICIES.map(([policy, Icon]) => (

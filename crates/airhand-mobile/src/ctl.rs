@@ -434,6 +434,11 @@ mod tests {
                 ..
             }
         ));
+        cmd["action"] = json!("privacyStatus");
+        assert!(matches!(
+            serde_json::from_value::<Cmd>(cmd.clone()).unwrap(),
+            Cmd::DeviceAction { action: DeviceAction::PrivacyStatus, .. }
+        ));
         cmd["action"] = json!("unknown");
         assert!(serde_json::from_value::<Cmd>(cmd.clone()).is_err());
         cmd["action"] = json!("shutdown");

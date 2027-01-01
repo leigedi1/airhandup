@@ -881,6 +881,9 @@ mod tests {
             DeviceAction::Restart,
             DeviceAction::ScheduleShutdown(30.try_into().unwrap()),
             DeviceAction::CancelShutdown,
+            DeviceAction::PrivacyOn,
+            DeviceAction::PrivacyOff,
+            DeviceAction::PrivacyStatus,
         ] {
             check_device_action(action).await;
         }
@@ -936,9 +939,14 @@ mod tests {
             file_limit: None,
         };
         let mut calls = Vec::new();
+        let reply = if expected == DeviceAction::PrivacyStatus {
+            DeviceActionStatus::PrivacyOn
+        } else {
+            DeviceActionStatus::Accepted
+        };
         let mut handle = |_: &Admitted, action| {
             calls.push(action);
-            std::future::ready(DeviceActionStatus::Accepted)
+            std::future::ready(reply)
         };
         let desktop = |_: &Admitted, _: Senders| -> Fake { panic!("started a desktop") };
         let controller = async {
@@ -947,7 +955,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 link.receiver.recv().await.unwrap(),
-                FromHost::Control(HostMsg::DeviceAction(DeviceActionStatus::Accepted))
+                FromHost::Control(HostMsg::DeviceAction(status)) if status == reply
             ));
         };
         let (result, ()) = tokio::join!(

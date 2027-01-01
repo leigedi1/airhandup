@@ -10,11 +10,13 @@ class SavedDeviceTest {
     fun autoPrivacyIsOptInPerDevice() {
         val old = SavedDevice.parse(JSONObject().put("code", "482913").put("hostOs", "Windows 11"))
         assertFalse(old.autoPrivacy)
-        assertFalse(old.persistentPrivacy)
-        val enabled = old.copy(autoPrivacy = true, persistentPrivacy = true)
+        val enabled = old.copy(autoPrivacy = true)
         assertEquals(enabled, SavedDevice.parse(enabled.toJson()))
         assertFalse(SavedDevice.parse(enabled.toJson().put("autoPrivacy", "true")).autoPrivacy)
-        assertFalse(SavedDevice.parse(enabled.toJson().put("persistentPrivacy", "true")).persistentPrivacy)
+        // 旧数据不能在开机后重新开启防窥，也不能冒充电脑的实际状态。
+        val stale = SavedDevice.parse(old.toJson().put("persistentPrivacy", true))
+        assertEquals(old, stale)
+        assertFalse(stale.toJson().has("persistentPrivacy"))
     }
 
     @Test

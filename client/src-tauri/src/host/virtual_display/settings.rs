@@ -55,6 +55,7 @@ pub(crate) fn set(hub: &StatusHub, change: Change) {
     // 多个托盘可能同时修改，保存和通知按同一顺序进行。不要拿着管理线程的锁解码或写文件。
     static SAVE: Mutex<()> = Mutex::new(());
     let _guard = SAVE.lock().unwrap();
+    let _privacy = super::PRIVACY_UPDATE.lock().unwrap();
     let Some(mut settings) = hub.borrow().host.privacy_settings else {
         return;
     };

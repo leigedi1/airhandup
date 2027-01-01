@@ -667,7 +667,8 @@ impl ControllerService {
             false,
         );
         intro.mode = SessionMode::DeviceAction(action);
-        tokio::time::timeout(Duration::from_secs(20), async {
+        let timeout = if action == DeviceAction::PrivacyStatus { 6 } else { 20 };
+        tokio::time::timeout(Duration::from_secs(timeout), async {
             let (_, _, mut link) = self
                 .open_link(code, Some(key), None, resume, &intro)
                 .await?;

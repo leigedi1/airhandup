@@ -436,7 +436,7 @@ export class RemoteSession implements GamepadTarget {
     // 只在新建会话时应用默认值。重连时 start() 使用会话内的实际选择。
     this.audioEnabled = !this.application && store.get().playRemoteSound;
     this.hostMuteWanted = mode === "desktop" && saved?.autoHostMute === true;
-    this.privacyWanted = mode === "desktop" && (saved?.persistentPrivacy === true || saved?.autoPrivacy === true);
+    this.privacyWanted = mode === "desktop" && saved?.autoPrivacy === true;
     if (mode !== "desktop") this.clipboardSync = this.gamepadEnabled = false;
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));

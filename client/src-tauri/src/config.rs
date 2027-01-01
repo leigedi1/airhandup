@@ -1393,6 +1393,9 @@ fn put_virtual_display_gpu(doc: &mut DocumentMut, gpu: &str) {
 pub fn save_privacy_policy(policy: PrivacyPolicy) -> Result<()> {
     edit(|doc| {
         put_privacy_policy(doc, policy);
+        if policy == PrivacyPolicy::Disabled {
+            forget_privacy(doc);
+        }
         Ok(())
     })
 }
@@ -1508,6 +1511,9 @@ fn lock_on_end_note() -> String {
 pub fn save_host_view_only(on: bool) -> Result<()> {
     edit(|doc| {
         put_host_view_only(doc, on);
+        if on {
+            forget_privacy(doc);
+        }
         Ok(())
     })
 }
@@ -1896,10 +1902,59 @@ fn host_security_in(doc: &DocumentMut) -> HostSecurity {
     s
 }
 
+// 只有仍在本机配对列表中的控制端才能留下跨重启的请求。
+#[cfg(windows)]
+fn remembered_privacy(doc: &DocumentMut) -> Option<[u8; 32]> {
+    if PrivacyPolicy::from_doc(doc) == PrivacyPolicy::Disabled
+        || doc.get("host_view_only").and_then(Item::as_bool).unwrap_or(false)
+    {
+        return None;
+    }
+    let owner = doc.get("host")?.get("privacy_controller")?.as_str()?;
+    let key = airhand_link::secure::unhex32(owner)?;
+    let paired = doc.get("paired")?.as_array_of_tables()?;
+    paired.iter().any(|t| t.get("key").and_then(Item::as_str) == Some(owner)).then_some(key)
+}
+
+#[cfg(windows)]
+pub(crate) fn privacy_controller() -> Option<[u8; 32]> {
+    remembered_privacy(&read_text()?.parse().ok()?)
+}
+
+fn forget_privacy(doc: &mut DocumentMut) {
+    if let Some(host) = doc.get_mut("host").and_then(Item::as_table_mut) {
+        host.remove("privacy_controller");
+    }
+}
+
+#[cfg(windows)]
+fn put_privacy_controller(doc: &mut DocumentMut, key: Option<&[u8; 32]>) -> Result<()> {
+    if let Some(key) = key {
+        host_table(doc)?["privacy_controller"] = toml_edit::value(airhand_link::secure::hex(key));
+        anyhow::ensure!(remembered_privacy(doc).as_ref() == Some(key), "privacy permission revoked");
+    } else {
+        forget_privacy(doc);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn save_privacy_controller(key: Option<&[u8; 32]>) -> Result<()> {
+    let mut edited = false;
+    edit(|doc| {
+        put_privacy_controller(doc, key)?;
+        edited = true;
+        Ok(())
+    })?;
+    anyhow::ensure!(edited, "no writable host configuration");
+    Ok(())
+}
+
 /// 保存本机作为被控端的身份密钥
 pub fn save_host_key(key: &[u8; 32]) -> Result<()> {
     let sealed = secret::seal_bytes(key, secret::Kind::HostKey)?;
     edit(|doc| {
+        forget_privacy(doc);
         host_table(doc)?["key"] = toml_edit::value(sealed);
         Ok(())
     })
@@ -1913,6 +1968,10 @@ pub fn save_pairing_state(s: &PairingState) -> Result<()> {
         t["pairing"] = toml_edit::value(sealed);
         t["pairing_locked"] = toml_edit::value(s.locked);
         put_paired(doc, &s.paired);
+        #[cfg(windows)]
+        if remembered_privacy(doc).is_none() {
+            forget_privacy(doc);
+        }
         Ok(())
     })
 }
@@ -2405,6 +2464,30 @@ mod tests {
         put_lock_on_end(&mut doc, true);
         let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
         assert!(parse(&again).unwrap().lock_on_end);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn privacy_requires_current_pairing_and_survives_config_regeneration() {
+        let mut doc = DocumentMut::new();
+        let key = [7; 32];
+        assert!(put_privacy_controller(&mut doc, Some(&key)).is_err());
+        put_paired(&mut doc, &[Paired {
+            key: airhand_link::secure::hex(&key), name: "mobile".into(), since: 0,
+        }]);
+        put_privacy_controller(&mut doc, Some(&key)).unwrap();
+        let mut doc = regenerate(Some(&doc.to_string())).unwrap();
+        assert_eq!(remembered_privacy(&doc), Some(key));
+        put_host_view_only(&mut doc, true);
+        assert_eq!(remembered_privacy(&doc), None);
+        put_host_view_only(&mut doc, false);
+        put_privacy_policy(&mut doc, PrivacyPolicy::Disabled);
+        assert_eq!(remembered_privacy(&doc), None);
+        put_privacy_policy(&mut doc, PrivacyPolicy::Manual);
+        put_paired(&mut doc, &[]);
+        assert_eq!(remembered_privacy(&doc), None);
+        put_privacy_controller(&mut doc, None).unwrap();
+        assert!(doc["host"].get("privacy_controller").is_none());
     }
 
     #[test]
@@ -2926,6 +3009,38 @@ mod tests {
         assert!(!read_text().unwrap().contains("code = \"482913\""));
         #[cfg(not(windows))]
         assert!(read_text().unwrap().contains("code = \"482913\""));
+
+        #[cfg(windows)]
+        {
+            let key = [12; 32];
+            let phone = Paired {
+                key: airhand_link::secure::hex(&key),
+                name: "phone".into(),
+                since: 0,
+            };
+            edit(|doc| {
+                put_paired(doc, &[phone]);
+                Ok(())
+            }).unwrap();
+            assert!(save_privacy_controller(Some(&[13; 32])).is_err());
+            assert_eq!(privacy_controller(), None);
+            save_privacy_controller(Some(&key)).unwrap();
+            assert_eq!(privacy_controller(), Some(key));
+            save_privacy_controller(None).unwrap();
+            assert_eq!(privacy_controller(), None);
+            save_privacy_controller(Some(&key)).unwrap();
+            save_privacy_policy(PrivacyPolicy::Disabled).unwrap();
+            save_privacy_policy(PrivacyPolicy::Manual).unwrap();
+            assert_eq!(privacy_controller(), None);
+            save_privacy_controller(Some(&key)).unwrap();
+            save_host_view_only(true).unwrap();
+            save_host_view_only(false).unwrap();
+            assert_eq!(privacy_controller(), None);
+            edit(|doc| {
+                put_paired(doc, &[]);
+                Ok(())
+            }).unwrap();
+        }
 
         keep_file();
         std::fs::remove_file(&file).unwrap();

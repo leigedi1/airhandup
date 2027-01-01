@@ -300,6 +300,8 @@ pub enum DeviceAction {
     CancelShutdown,
     PrivacyOn,
     PrivacyOff,
+    /// 只读查询。不会开关防窥或启动远程桌面。
+    PrivacyStatus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -339,6 +341,7 @@ impl<C> Encode<C> for DeviceAction {
             Self::CancelShutdown => e.u8(5)?,
             Self::PrivacyOn => e.u8(6)?,
             Self::PrivacyOff => e.u8(7)?,
+            Self::PrivacyStatus => e.u8(8)?,
         };
         Ok(())
     }
@@ -362,6 +365,7 @@ impl<'b, C> Decode<'b, C> for DeviceAction {
             5 => Ok(Self::CancelShutdown),
             6 => Ok(Self::PrivacyOn),
             7 => Ok(Self::PrivacyOff),
+            8 => Ok(Self::PrivacyStatus),
             _ => Err(Error::message("unknown device action")),
         }
     }

@@ -47,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.key
@@ -70,6 +69,7 @@ import app.airhand.android.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.airhand.android.controller.ControllerClient
 import app.airhand.android.controller.DeviceAction
 import app.airhand.android.controller.RemoteSession.Mode
 import app.airhand.android.core.Code
@@ -217,6 +217,7 @@ internal fun UuDeviceCard(
 
 @Composable
 internal fun UuDeviceDetailScreen(
+    client: ControllerClient,
     device: SavedDevice,
     os: OsKind,
     online: Boolean?,
@@ -229,7 +230,7 @@ internal fun UuDeviceDetailScreen(
     onAction: (DeviceAction) -> Unit,
     onConnect: (Mode?) -> Unit,
     onCancel: () -> Unit,
-    onPersistentPrivacy: (Boolean) -> Unit,
+    onPersistentPrivacy: (Boolean?) -> Unit,
     onAutoPrivacy: (Boolean) -> Unit,
     onAutoHostMute: (Boolean) -> Unit,
     onRename: () -> Unit,
@@ -261,22 +262,10 @@ internal fun UuDeviceDetailScreen(
                     onClick = { menuOpen = false; onCopy() },
                 )
                 if (os == OsKind.WINDOWS || os == OsKind.MAC) {
-                    val canTogglePrivacy = online != false && !actionPending
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.device_persistent_privacy)) },
-                        trailingIcon = {
-                            Switch(
-                                checked = device.persistentPrivacy,
-                                onCheckedChange = null,
-                                enabled = canTogglePrivacy,
-                            )
-                        },
-                        enabled = canTogglePrivacy,
-                        onClick = {
-                            menuOpen = false
-                            onPersistentPrivacy(!device.persistentPrivacy)
-                        },
-                    )
+                    PrivacyMenuItem(client, device, online, actionPending) {
+                        if (it == null) menuOpen = false
+                        onPersistentPrivacy(it)
+                    }
                     DropdownMenuItem(
                         text = { Text("自动防窥") },
                         trailingIcon = { Checkbox(device.autoPrivacy, null) },

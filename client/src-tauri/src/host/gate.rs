@@ -104,7 +104,7 @@ impl DesktopGate {
     }
 
     // 立即关机、重启仍要求本机配对。定时操作另可使用同账户的单次授权。
-    pub(super) fn paired_for_power(&self, key: &PublicKey) -> bool {
+    pub(super) fn locally_paired(&self, key: &PublicKey) -> bool {
         self.pairing.is_known(key)
     }
 
@@ -307,13 +307,13 @@ mod tests {
         let hub = crate::status::new_hub();
         let gate = DesktopGate::load(hub.clone());
         let key = *Identity::generate().public();
-        assert!(!gate.paired_for_power(&key));
+        assert!(!gate.locally_paired(&key));
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
-        assert!(gate.paired_for_power(&key));
+        assert!(gate.locally_paired(&key));
         assert!(gate.pairing.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 1);
         gate.reset();
-        assert!(!gate.paired_for_power(&key));
+        assert!(!gate.locally_paired(&key));
         assert_eq!(hub.borrow().host.paired, 0);
     }
 }

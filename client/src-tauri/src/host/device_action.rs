@@ -121,8 +121,8 @@ async fn run_with_account(
     let mut account_grant = None;
     if !matches!(
         action,
-        DeviceAction::LockScreen | DeviceAction::PrivacyOn | DeviceAction::PrivacyOff
-    ) && !gate.paired_for_power(&key)
+        DeviceAction::LockScreen
+    ) && !gate.locally_paired(&key)
     {
         let Some(minutes) = timer_minutes(action) else {
             return DeviceActionStatus::PairingRequired;
@@ -168,7 +168,7 @@ async fn run_with_account(
                 let Some(host) = host.upgrade() else { return };
                 let authorized = match account_grant {
                     Some(login) => !login.has_changed().unwrap_or(true),
-                    None => host.paired_for_power(&key),
+                    None => host.locally_paired(&key),
                 };
                 if !authorized || *host.view_only().borrow() {
                     return;
@@ -185,13 +185,17 @@ async fn run_with_account(
             }
             true
         }
+        DeviceAction::PrivacyStatus => return super::virtual_display::privacy_feedback(),
         DeviceAction::PrivacyOn | DeviceAction::PrivacyOff => {
             if cfg!(test) {
                 return DeviceActionStatus::Accepted;
             }
-            return super::virtual_display::set_persistent_privacy(
-                action == DeviceAction::PrivacyOn,
-            );
+            return tokio::task::spawn_blocking(move || {
+                super::virtual_display::set_persistent_privacy(
+                    action == DeviceAction::PrivacyOn, &key,
+                    || gate.locally_paired(&key) && !*gate.view_only().borrow(),
+                )
+            }).await.unwrap_or(DeviceActionStatus::Failed);
         }
     };
     if accepted {
@@ -264,8 +268,12 @@ fn power_command(restart: bool) -> Option<Command> {
 mod tests {
     use super::*;
 
+    // DesktopGate 的仅观看策略属于整个进程，测试不能在另一个用例提交指令时改动它。
+    static ACCESS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn same_account_can_set_and_cancel_only_the_timer_without_pairing() {
+        let _guard = ACCESS.lock().await;
         let gate = DesktopGate::load(crate::status::new_hub());
         let (login, _) = tokio::sync::watch::channel(Some("42".to_owned()));
         let key = *airhand_link::secure::Identity::generate().public();
@@ -279,7 +287,7 @@ mod tests {
                 },
             ).await;
             assert_eq!(status, DeviceActionStatus::Accepted);
-            assert!(!gate.paired_for_power(&key));
+            assert!(!gate.locally_paired(&key));
         }
         for action in [DeviceAction::Shutdown, DeviceAction::Restart] {
             let status = run_with_account(gate.clone(), key, action, &login, |_, _, _, _| true).await;
@@ -295,6 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn power_requires_explicit_pairing_and_revocation_cancels_the_timer() {
+        let _guard = ACCESS.lock().await;
         let gate = DesktopGate::load(crate::status::new_hub());
         let key = [7; 32];
         let schedule = DeviceAction::ScheduleShutdown(30.try_into().unwrap());
@@ -323,9 +332,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn persistent_privacy_actions_allow_known_controllers_unless_view_only() {
+    async fn privacy_actions_require_local_pairing_and_control_permission() {
+        let _guard = ACCESS.lock().await;
         let gate = DesktopGate::load(crate::status::new_hub());
-        let key = [9; 32];
+        let key = *airhand_link::secure::Identity::generate().public();
+        for action in [DeviceAction::PrivacyOn, DeviceAction::PrivacyOff, DeviceAction::PrivacyStatus] {
+            assert_eq!(run(gate.clone(), key, action).await, DeviceActionStatus::PairingRequired);
+        }
+        assert!(gate.begin_pairing().unwrap().complete(key, "mobile"));
         assert_eq!(
             run(gate.clone(), key, DeviceAction::PrivacyOn).await,
             DeviceActionStatus::Accepted
@@ -334,7 +348,15 @@ mod tests {
             run(gate.clone(), key, DeviceAction::PrivacyOff).await,
             DeviceActionStatus::Accepted
         );
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyStatus).await,
+            DeviceActionStatus::PrivacyOff
+        );
         gate.set_view_only(true);
+        assert_eq!(
+            run(gate.clone(), key, DeviceAction::PrivacyStatus).await,
+            DeviceActionStatus::Unavailable
+        );
         assert_eq!(
             run(gate.clone(), key, DeviceAction::PrivacyOn).await,
             DeviceActionStatus::Unavailable
@@ -344,6 +366,11 @@ mod tests {
             DeviceActionStatus::Unavailable
         );
         gate.set_view_only(false);
+        gate.forget_paired();
+        assert_eq!(
+            run(gate, key, DeviceAction::PrivacyStatus).await,
+            DeviceActionStatus::PairingRequired
+        );
     }
 
     #[tokio::test]

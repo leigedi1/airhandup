@@ -183,6 +183,7 @@ const en: Record<MsgKey, Msg> = {
   "lockOnEnd.hint": "Locks this computer after the controller disconnects (if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode",
   "usbKeyboardMouse.title": "Prefer USB HID keyboard and mouse",
   "usbKeyboardMouse.hint": "Requires usbip-win2. If a game stops responding to your gamepad after you disconnect, turn this off to use software input without plugging or unplugging a virtual keyboard and mouse. Applies on the next connection after all controllers disconnect.",
+  "privacySettings.exitHint": "When input is blocked, press Esc five times within three seconds on the local keyboard to lock Windows and exit privacy mode.",
   "privacySettings.policyHint": "Privacy mode hides this desktop and by default blocks the local keyboard and mouse. Choosing “Disallow” turns it off immediately.",
   "privacySettings.disabled": "Disallow",
   "privacySettings.manual": "Turn on manually",

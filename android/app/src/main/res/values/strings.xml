@@ -80,8 +80,16 @@
     <string name="device_waiting_tv">Offline · connects automatically when it\'s back (press again to cancel)</string>
     <string name="device_rename">Rename</string>
     <string name="device_persistent_privacy">Privacy</string>
-    <string name="device_privacy_on">%1$s · Privacy enabled</string>
-    <string name="device_privacy_off">%1$s · Privacy disabled</string>
+    <string name="privacy_pair_hint">Find the pairing code in Settings → Security on the computer. After pairing, return here to set privacy mode.</string>
+    <string name="privacy_waiting">Waiting for the display</string>
+    <string name="privacy_not_active">Could not start</string>
+    <string name="privacy_temporary">This session only</string>
+    <string name="privacy_unavailable_host">Unavailable on this computer</string>
+    <string name="privacy_unconfirmed">Status unknown</string>
+    <string name="privacy_needs_pair">Pairing required</string>
+    <string name="privacy_choose">Set</string>
+    <string name="privacy_choose_hint">Privacy mode could not be confirmed. Choose an action to send.</string>
+    <string name="privacy_keep_hint">Privacy resumes after Windows restarts and the desktop is unlocked. If local input is blocked, press Esc five times within three seconds on the computer to lock Windows and exit privacy mode.</string>
     <string name="action_privacy_on">Enable privacy</string>
     <string name="action_privacy_off">Disable privacy</string>
     <string name="device_auto_privacy">Start privacy mode when connecting</string>
@@ -568,7 +576,7 @@
     <string name="privacy_off_mac">Blanks all of the remote Mac\'s displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect</string>
     <string name="privacy_starting">Waiting for privacy mode. The privacy screen doesn\'t cover the lock screen or UAC prompts</string>
     <string name="privacy_starting_mac">Turning on</string>
-    <string name="privacy_on">On: the remote keyboard and mouse are disabled. Turns off when you disconnect; if the connection drops, waits 30 seconds for you to reconnect</string>
+    <string name="privacy_on">Privacy is on. The remote keyboard and mouse are disabled. Privacy enabled from the device menu stays on after disconnection.</string>
     <string name="privacy_screen_only">Privacy screen on. USB HID is preferred, so the keyboard and mouse at the remote computer still work</string>
     <string name="privacy_failed">Privacy mode is off. The remote screen may still be visible (%1$s)</string>
     <string name="privacy_unavailable">The selected privacy method is unavailable. Isolation requires the virtual display driver. On Windows 10 2004 or later, choose Privacy screen in Settings → This device on the host</string>

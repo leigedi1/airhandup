@@ -479,6 +479,12 @@ open_enum! {
         Failed = 2 => "failed",
         PairingRequired = 3 => "pairingRequired",
         NoTimer = 4 => "noTimer",
+        // 以下仅回复 PrivacyStatus。旧客户端的开关指令仍然收到 Accepted。
+        PrivacyOff = 5 => "privacyOff",
+        PrivacyOn = 6 => "privacyOn",
+        PrivacyPending = 7 => "privacyPending",
+        PrivacyTemporary = 8 => "privacyTemporary",
+        PrivacyFailed = 9 => "privacyFailed",
     }
 }
 

@@ -200,6 +200,7 @@ fn signal_and_handshake_layout() {
         SessionMode::DeviceAction(DeviceAction::PrivacyOff),
         "820507",
     );
+    golden(SessionMode::DeviceAction(DeviceAction::PrivacyStatus), "820508");
     for invalid in [
         &[0x82, 5, 0x82, 4, 0][..],
         &[0x82, 5, 0x82, 4, 0x19, 5, 0xa1], // 1441 分钟
@@ -404,6 +405,11 @@ fn session_messages_layout() {
         HostMsg::DeviceAction(DeviceActionStatus::NoTimer),
         "82158104",
     );
+    golden(HostMsg::DeviceAction(DeviceActionStatus::PrivacyOff), "82158105");
+    golden(HostMsg::DeviceAction(DeviceActionStatus::PrivacyOn), "82158106");
+    golden(HostMsg::DeviceAction(DeviceActionStatus::PrivacyPending), "82158107");
+    golden(HostMsg::DeviceAction(DeviceActionStatus::PrivacyTemporary), "82158108");
+    golden(HostMsg::DeviceAction(DeviceActionStatus::PrivacyFailed), "82158109");
     golden(HostMsg::MediaPath { direct: true }, "821481f5");
     golden(
         HostMsg::Terminal(Some(TermEvent::Output {

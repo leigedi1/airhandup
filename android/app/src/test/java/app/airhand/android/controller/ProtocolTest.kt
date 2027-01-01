@@ -187,6 +187,29 @@ class ProtocolTest {
     }
 
     @Test
+    fun privacyNeedsAnExplicitHostReport() {
+        val device = SavedDevice("123456", hostKey = "ab".repeat(32), resume = "01".repeat(16))
+        val request = Commands.privacyStatus(device)
+        assertEquals("deviceAction", request.getString("cmd"))
+        assertEquals("privacyStatus", request.getString("action"))
+        assertEquals(device.hostKey, request.getString("hostKey"))
+        assertFalse(request.has("sid") || request.has("pairing"))
+        assertTrue(runCatching { Commands.privacyStatus(device.copy(hostKey = null)) }.isFailure)
+        for ((wire, state) in mapOf(
+            "privacyOn" to DevicePrivacy.ON, "privacyOff" to DevicePrivacy.OFF,
+            "privacyPending" to DevicePrivacy.PENDING, "privacyTemporary" to DevicePrivacy.TEMPORARY,
+            "privacyFailed" to DevicePrivacy.FAILED, "accepted" to DevicePrivacy.UNKNOWN,
+            "pairingRequired" to DevicePrivacy.PAIR, "unavailable" to DevicePrivacy.UNAVAILABLE,
+        )) {
+            val report = DevicePrivacy.parse(JSONObject().put("ok", wire))
+            assertEquals(state, report)
+            assertEquals(wire == "privacyOn" || wire == "privacyTemporary", report.isActive)
+        }
+        assertEquals(DevicePrivacy.UNKNOWN, DevicePrivacy.parse(null))
+        assertEquals(DevicePrivacy.UNKNOWN, DevicePrivacy.parse(JSONObject().put("err", "failed")))
+    }
+
+    @Test
     fun timersNeverOpenThePairingDesktop() {
         for (action in listOf(DeviceAction.SCHEDULE_SHUTDOWN, DeviceAction.CANCEL_SHUTDOWN)) {
             assertTrue(action.isShutdownTimer)

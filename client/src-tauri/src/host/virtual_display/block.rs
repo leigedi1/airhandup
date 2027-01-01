@@ -128,6 +128,43 @@ impl Drop for Hooks {
     }
 }
 
+// 只计算本机 Esc 松开的次数，长按自动重复、远端注入都不算。
+#[derive(Default)]
+struct EscapeSequence {
+    first: u32,
+    count: u8,
+}
+
+impl EscapeSequence {
+    fn released(&mut self, ms: u32) -> bool {
+        if self.count == 0 || ms.wrapping_sub(self.first) > 3000 {
+            self.first = ms;
+            self.count = 0;
+        }
+        self.count += 1;
+        if self.count == 5 {
+            self.count = 0;
+            return true;
+        }
+        false
+    }
+}
+
+thread_local! {
+    static ESCAPES: std::cell::RefCell<EscapeSequence> = Default::default();
+    static EXIT_REQUESTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn escape_exit_requires_five_releases_in_three_seconds() {
+    let mut seq = EscapeSequence::default();
+    for time in [0, 50, 100, 200, 3100, 3200, 3300, 3400] {
+        assert!(!seq.released(time));
+    }
+    assert!(seq.released(3500));
+    assert!(!seq.released(3600));
+}
+
 fn run(stop: &AtomicBool, thread_id: &AtomicU32, ready: mpsc::Sender<()>) {
     thread_id.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
     // 上一次防窥留下的不算
@@ -168,6 +205,12 @@ fn run(stop: &AtomicBool, thread_id: &AtomicU32, ready: mpsc::Sender<()>) {
                 unsafe { DispatchMessageW(&msg) };
             }
         }
+        if EXIT_REQUESTED.replace(false) {
+            // 不能在钩子里写文件，也不能在这里等管理线程卸下自己的钩子。
+            let _ = std::thread::Builder::new()
+                .name("airhand-privacy-exit".into())
+                .spawn(super::local_privacy_exit);
+        }
         if PRESSED.swap(false, Ordering::Relaxed) {
             crate::host::ending::local_input();
         }
@@ -181,6 +224,11 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let ours = k.flags.contains(LLKHF_INJECTED) && k.dwExtraInfo == INJECTED;
         let release = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
+        if release && k.vkCode == 0x1b && !k.flags.contains(LLKHF_INJECTED)
+            && ESCAPES.with_borrow_mut(|seq| seq.released(k.time))
+        {
+            EXIT_REQUESTED.set(true);
+        }
         if !ours && !release {
             if matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
                 PRESSED.store(true, Ordering::Relaxed);

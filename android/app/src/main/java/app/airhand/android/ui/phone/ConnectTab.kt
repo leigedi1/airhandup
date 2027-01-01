@@ -78,7 +78,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -116,6 +115,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.controller.ControllerClient
 import app.airhand.android.controller.DeviceAction
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.controller.RemoteSession.Mode
@@ -157,6 +157,7 @@ private data class PairingPrompt(
     val mode: Mode?,
     val extension: ExtensionResolution? = null,
     val forPower: Boolean = false,
+    val forPrivacy: Boolean = false,
 )
 
 internal val DeviceAction.label get() = when (this) {
@@ -461,8 +462,17 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val isUuHome = settings.homeUiStyle == SessionUiStyle.UU
     val selectedDevice = if (selectedDeviceId != null) devices.firstOrNull { it.id == selectedDeviceId } else null
 
-    fun togglePersistentPrivacy(device: SavedDevice, on: Boolean) {
+    fun togglePersistentPrivacy(device: SavedDevice, on: Boolean?) {
         if (app.controller !== client) return
+        // 未配对时只打开配对窗口，不能把“配对”当成“开启防窥”。
+        if (on == null) {
+            if (app.session.value == null) {
+                askUser = PairingPrompt(device.code, Problem("pairingRequired"), Mode.VIEW_ONLY, forPrivacy = true)
+            } else {
+                scope.launch { snackbar.showSnackbar(ctx.getString(R.string.power_pair_busy)) }
+            }
+            return
+        }
         val name = listOf(device.title(), Code.format(device.code)).filter { it.isNotBlank() }.joinToString(" · ")
         scope.launch {
             val problem = client.deviceAction(
@@ -470,12 +480,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 if (on) DeviceAction.PRIVACY_ON else DeviceAction.PRIVACY_OFF,
             )
             if (app.controller !== client) return@launch
-            if (problem == null) {
-                app.devices.setPersistentPrivacy(device.id, on)
-                snackbar.showSnackbar(ctx.getString(if (on) R.string.device_privacy_on else R.string.device_privacy_off, name))
-            } else if (problem.kind == "pairingRequired" && app.session.value == null) {
-                askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY)
-            } else {
+            if (problem?.kind == "pairingRequired" && app.session.value == null) {
+                askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY, forPrivacy = true)
+            } else if (problem != null) {
                 snackbar.showSnackbar("$name · " + Messages.problem(ctx, problem))
             }
         }
@@ -499,6 +506,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     if (detailDevice != null) {
         val os = OsKind.of(detailDevice.hostOs)
         UuDeviceDetailScreen(
+            client = client,
             device = detailDevice,
             os = os,
             online = presence[detailDevice.code],
@@ -778,6 +786,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 val os = OsKind.of(d.hostOs)
                 DeviceRow(
                     d,
+                    client = client,
                     os = os,
                     online = presence[d.code],
                     connecting = busyCode == d.code || d.code in connectingTerminals,
@@ -882,14 +891,19 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 
     // 对方要配对码、或者对方的身份变了（用户确认是重装了之后重新配对）：输入对方托盘菜单里的配对码再连
-    askUser?.let { (c, p, mode, extension, forPower) ->
-        val hint = stringResource(if (forPower) R.string.power_pair_hint else R.string.pairing_hint)
+    askUser?.let { (c, p, mode, extension, forPower, forPrivacy) ->
+        val forDevice = forPower || forPrivacy
+        val hint = stringResource(when {
+            forPrivacy -> R.string.privacy_pair_hint
+            forPower -> R.string.power_pair_hint
+            else -> R.string.pairing_hint
+        })
         EditTextDialog(
             title = stringResource(R.string.pairing_title),
             initial = "",
             label = stringResource(R.string.pairing_label),
-            supporting = if (forPower) hint else Messages.problem(ctx, p),
-            confirmLabel = stringResource(if (forPower) R.string.power_pair_connect else R.string.save),
+            supporting = if (forDevice) hint else Messages.problem(ctx, p),
+            confirmLabel = stringResource(if (forDevice) R.string.power_pair_connect else R.string.save),
             placeholder = "000000",
             keyboardType = KeyboardType.Number,
             validate = { if (it.count(Char::isDigit) == 6) null else hint },
@@ -897,7 +911,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             onSave = {
                 askUser = null
                 if (app.controller !== client) return@EditTextDialog
-                if (forPower && app.session.value != null) {
+                if (forDevice && app.session.value != null) {
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.power_pair_busy)) }
                     return@EditTextDialog
                 }
@@ -1280,6 +1294,7 @@ private fun EmptyDevices() {
 @Composable
 private fun DeviceRow(
     d: SavedDevice,
+    client: ControllerClient,
     os: OsKind,
     online: Boolean?,
     connecting: Boolean,
@@ -1289,7 +1304,7 @@ private fun DeviceRow(
     onConnect: (Mode?) -> Unit,
     onQuick: () -> Unit,
     onAction: (DeviceAction) -> Unit,
-    onPersistentPrivacy: (Boolean) -> Unit,
+    onPersistentPrivacy: (Boolean?) -> Unit,
     onAutoPrivacy: (Boolean) -> Unit,
     onAutoHostMute: (Boolean) -> Unit,
     onCancel: () -> Unit,
@@ -1386,20 +1401,10 @@ private fun DeviceRow(
                     }
                     if (os.isComputer) HorizontalDivider()
                     if (os == OsKind.WINDOWS || os == OsKind.MAC) {
-                        val canTogglePrivacy = online != false && !actionPending
-                        DropdownMenuItem(
-                            modifier = Modifier.semantics { toggleableState = ToggleableState(d.persistentPrivacy) },
-                            text = { Text(stringResource(R.string.device_persistent_privacy)) },
-                            trailingIcon = {
-                                Switch(
-                                    checked = d.persistentPrivacy,
-                                    onCheckedChange = null,
-                                    enabled = canTogglePrivacy,
-                                )
-                            },
-                            enabled = canTogglePrivacy,
-                            onClick = { menu = false; onPersistentPrivacy(!d.persistentPrivacy) },
-                        )
+                        PrivacyMenuItem(client, d, online, actionPending) {
+                            menu = false
+                            onPersistentPrivacy(it)
+                        }
                         preference(R.string.device_auto_privacy, d.autoPrivacy, onAutoPrivacy)
                     }
                     if (os.isComputer) preference(R.string.device_auto_host_mute, d.autoHostMute, onAutoHostMute)

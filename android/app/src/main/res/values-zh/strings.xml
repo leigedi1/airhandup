@@ -79,8 +79,16 @@
     <string name="device_waiting_tv">对方不在线 · 上线后自动连接（再按一次取消）</string>
     <string name="device_rename">重命名</string>
     <string name="device_persistent_privacy">防窥</string>
-    <string name="device_privacy_on">%1$s · 已开启防窥</string>
-    <string name="device_privacy_off">%1$s · 已关闭防窥</string>
+    <string name="privacy_pair_hint">在电脑端 Airhandup 的“设置 → 安全”查看配对码。配对后返回这里，再设置防窥。</string>
+    <string name="privacy_waiting">等待生效</string>
+    <string name="privacy_not_active">未生效</string>
+    <string name="privacy_temporary">仅本次连接</string>
+    <string name="privacy_unavailable_host">电脑不允许使用</string>
+    <string name="privacy_unconfirmed">未确认状态</string>
+    <string name="privacy_needs_pair">需要配对</string>
+    <string name="privacy_choose">设置</string>
+    <string name="privacy_choose_hint">无法确认防窥是否生效。请选择要发送的指令。</string>
+    <string name="privacy_keep_hint">电脑重启后，进入桌面时会恢复防窥。电脑键鼠被停用时，3 秒内连按 5 次 Esc 可锁屏并退出防窥。</string>
     <string name="action_privacy_on">开启防窥</string>
     <string name="action_privacy_off">关闭防窥</string>
     <string name="device_auto_privacy">连接时自动开启防窥模式</string>
@@ -559,7 +567,7 @@
     <string name="privacy_off_mac">打开后，对方 Mac 的显示器全部黑屏、键盘鼠标和触控板不起作用，只有你看得到、操作得了。断开连接后自动恢复</string>
     <string name="privacy_starting">等待防窥生效。锁屏或 UAC 界面上隐私屏保不生效</string>
     <string name="privacy_starting_mac">正在打开</string>
-    <string name="privacy_on">防窥已打开，对方键盘鼠标已停用。断开后自动恢复，断线时等待重连 30 秒</string>
+    <string name="privacy_on">防窥已开启，对方键盘和鼠标已停用。通过设备菜单开启的防窥在断开后仍然有效。</string>
     <string name="privacy_screen_only">隐私屏保已打开，正在优先使用 USB HID。对方电脑上的键盘和鼠标仍可操作</string>
     <string name="privacy_failed">防窥模式未开启，对方的屏幕可能仍然可见（%1$s）</string>
     <string name="privacy_unavailable">对方电脑无法使用当前防窥方式。隔离需要虚拟显示器驱动；Windows 10 2004 及以上可在对方的设置 → 本机里选择隐私屏保</string>

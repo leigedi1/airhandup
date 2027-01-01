@@ -163,12 +163,16 @@ enum class DeviceAction(val wire: String) {
 object Commands {
     private fun cmd(name: String, sid: Int): JSONObject = JSONObject().put("cmd", name).put("sid", sid)
 
-    fun deviceAction(device: SavedDevice, action: DeviceAction, minutes: Int? = null): JSONObject = JSONObject()
+    fun deviceAction(device: SavedDevice, action: DeviceAction, minutes: Int? = null): JSONObject =
+        deviceRequest(device).put("action", action.payload(minutes))
+
+    fun privacyStatus(device: SavedDevice): JSONObject = deviceRequest(device).put("action", "privacyStatus")
+
+    private fun deviceRequest(device: SavedDevice) = JSONObject()
         .put("cmd", "deviceAction")
         .put("code", device.code)
         .put("hostKey", requireNotNull(device.hostKey))
         .put("resume", Resume.toJson(device.resume))
-        .put("action", action.payload(minutes))
 
     /**
      * 控制码加上连接选项（Rust 的 `airhand_link::controller::ConnectOptions`，和桌面版、网页版一样）：

@@ -61,6 +61,7 @@ fn device_action(shared: &Shared, action: DeviceAction) -> DeviceActionStatus {
         | DeviceAction::ScheduleShutdown(_)
         | DeviceAction::CancelShutdown
         | DeviceAction::PrivacyOn
+        | DeviceAction::PrivacyStatus
         | DeviceAction::PrivacyOff => return DeviceActionStatus::Unavailable,
     };
     let info = shared.info.lock().unwrap();
@@ -377,6 +378,7 @@ mod tests {
             DeviceAction::PowerMenu,
             DeviceAction::PrivacyOn,
             DeviceAction::PrivacyOff,
+            DeviceAction::PrivacyStatus,
         ] {
             assert_eq!(device_action(sh, action), DeviceActionStatus::Unavailable);
         }
