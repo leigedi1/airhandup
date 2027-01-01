@@ -381,7 +381,7 @@ export interface Updates {
   /** 状态变了（包括在托盘菜单里操作的）。返回取消订阅的函数 */
   onChanged(cb: (s: UpdateStatus) => void): () => void;
   check(): Promise<void>;
-  /** 下载、安装找到的新版本（不能自己装时打开发布页面） */
+  /** 重新检查当前通道，下载并安装最新版本（不能自己装时打开发布页面） */
   install(): Promise<void>;
   /** 在浏览器里打开发布页面 */
   openPage(): Promise<void>;

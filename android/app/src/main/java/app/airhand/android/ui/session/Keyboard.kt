@@ -215,11 +215,66 @@ internal fun isShortcut(code: Int, meta: Int, system: Boolean): Boolean {
     }
 }
 
+// 有些中文输入法会在同一次编辑中先删周围文字再提交标点。
+// 本地没有远端的上下文，不能把这种替换请求变成远端退格。
+internal class ImeEdits(private val kb: KeyboardController) {
+    private var before = 0
+    private var after = 0
+
+    fun delete(left: Int, right: Int) {
+        before = (before + left.coerceIn(0, 64)).coerceAtMost(64)
+        after = (after + right.coerceIn(0, 64)).coerceAtMost(64)
+    }
+
+    fun flush(replacement: String = "") {
+        if (replacement.firstOrNull() !in punctuation) {
+            repeat(before) { kb.press("Backspace") }
+            repeat(after) { kb.press("Delete") }
+        }
+        before = 0
+        after = 0
+    }
+
+    fun commit(pending: String, text: String) {
+        flush(text)
+        // 直接点逗号上屏时，输入法可能只提交标点，已选好的中文仍在 composing 区。
+        if (text.length == 1 && text[0] in punctuation && pending.any { it in '\u3400'..'\u9fff' }) {
+            kb.text(pending + text)
+        } else {
+            kb.text(text)
+        }
+    }
+
+    private companion object {
+        val punctuation = "，,。！？、；：!?;:".toSet()
+    }
+}
+
 /**
  * 软键盘的输入连接：本地的编辑框始终是空的，提交的文字立刻发给远端。
  * 拼音这类组字过程留在输入法里（同时显示在界面上），提交时才发；删除键变成退格键。
  */
 class RemoteInputConnection(view: View, private val kb: KeyboardController) : BaseInputConnection(view, true) {
+    private val edits = ImeEdits(kb)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val drain = Runnable { edits.flush() }
+    private var depth = 0
+
+    override fun beginBatchEdit(): Boolean {
+        depth++
+        return true
+    }
+
+    override fun endBatchEdit(): Boolean {
+        if (depth > 0 && --depth == 0) edits.flush()
+        return depth > 0
+    }
+
+    override fun closeConnection() {
+        handler.removeCallbacks(drain)
+        super.closeConnection()
+    }
+
     private fun clear() {
         editable?.let {
             removeComposingSpans(it)
@@ -230,8 +285,9 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
         val s = text?.toString() ?: ""
+        val pending = kb.composing
         clear()
-        kb.text(s)
+        edits.commit(pending, s)
         return true
     }
 
@@ -251,12 +307,19 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         if (kb.composing.isNotEmpty()) return super.deleteSurroundingText(beforeLength, afterLength)
-        repeat(beforeLength.coerceAtMost(64)) { kb.press("Backspace") }
-        repeat(afterLength.coerceAtMost(64)) { kb.press("Delete") }
+        edits.delete(beforeLength, afterLength)
+        if (depth == 0) {
+            handler.removeCallbacks(drain)
+            handler.postDelayed(drain, 32)
+        }
         return true
     }
 
+    override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+        deleteSurroundingText(beforeLength, afterLength)
+
     override fun sendKeyEvent(event: KeyEvent): Boolean {
+        edits.flush()
         if (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL) {
             if (event.action == KeyEvent.ACTION_DOWN) kb.press(if (event.keyCode == KeyEvent.KEYCODE_DEL) "Backspace" else if (event.keyCode == KeyEvent.KEYCODE_ENTER) "Enter" else "Delete")
             return true
@@ -265,6 +328,7 @@ class RemoteInputConnection(view: View, private val kb: KeyboardController) : Ba
     }
 
     override fun performEditorAction(actionCode: Int): Boolean {
+        edits.flush()
         kb.press("Enter")
         return true
     }

@@ -303,6 +303,7 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::ViewOnly { on } => Request::ViewOnly(on),
         ControllerMsg::Mic { enabled } => Request::Mic(enabled),
         ControllerMsg::Camera { generation } => Request::Camera(generation),
+        ControllerMsg::PrivacyControl(v) => Request::PrivacyControl(v),
         ControllerMsg::Privacy { on } => Request::Privacy(on),
         ControllerMsg::Extend { on } => Request::Extend(on),
         ControllerMsg::OrientExtension { landscape } => Request::OrientExtension(landscape),

@@ -510,7 +510,11 @@ struct Mic {
     on: AtomicBool,
 }
 
+type PrivacyReply = oneshot::Sender<Result<DeviceActionStatus, Problem>>;
+type PrivacyPipe = mpsc::Sender<(Option<bool>, PrivacyReply)>;
+
 struct Inner {
+    privacy: Mutex<HashMap<(u32, PublicKey), PrivacyPipe>>,
     cfg: Arc<LinkConfig>,
     /// 本机的身份（端到端握手里的静态密钥）：被控端据此认出配对过的控制端
     identity: Identity,
@@ -556,6 +560,7 @@ impl ControllerService {
         identity: Identity,
     ) -> Self {
         let inner = Arc::new(Inner {
+            privacy: Mutex::default(),
             cfg,
             identity,
             rt: rt.clone(),
@@ -646,6 +651,61 @@ impl ControllerService {
         self.start_session(
             code, live, grant, link, ui, frontend, intro.mode, opts.route,
         )
+    }
+
+    /// One short-lived encrypted pipe per host. Never replay a write after a lost response.
+    pub async fn privacy_action(
+        &self, code: &str, host_key: &str, resume: Option<ResumeToken>, value: Option<bool>,
+    ) -> Result<DeviceActionStatus, Problem> {
+        let code = airhand_proto::parse_code(code).ok_or(Problem::InvalidCode)?;
+        let key = secure::unhex32(host_key).ok_or(Problem::PairingRequired)?;
+        let (reply, response) = oneshot::channel();
+        let mut request = Some((value, reply));
+        {
+            let mut cache = self.inner.privacy.lock().unwrap();
+            cache.retain(|_, pipe| !pipe.is_closed());
+            if let Some(pipe) = cache.get(&(code, key)) {
+                match pipe.try_send(request.take().unwrap()) {
+                    Ok(()) => (),
+                    Err(err) => request = Some(err.into_inner()),
+                }
+            }
+        }
+        let Some(request) = request else { return response.await.unwrap_or(Err(Problem::HostEnded)) };
+        let mut intro = secure::controller_intro(
+            &self.inner.cfg.name, &self.inner.cfg.os, QualitySettings::default(),
+            false, Vec::new(), false,
+        );
+        intro.mode = SessionMode::DeviceAction(DeviceAction::PrivacyChannel);
+        let (_, _, mut link) = tokio::time::timeout(
+            Duration::from_secs(10), self.open_link(code, Some(key), None, resume, &intro)
+        ).await.map_err(|_| Problem::HostUnresponsive)??;
+        let (pipe, mut requests) = mpsc::channel::<(Option<bool>, PrivacyReply)>(2);
+        pipe.try_send(request).map_err(|_| Problem::HostEnded)?;
+        self.inner.privacy.lock().unwrap().insert((code, key), pipe);
+        self.inner.rt.spawn(async move {
+            for n in 0..48 {
+                let Ok(Some((value, reply))) = tokio::time::timeout(
+                    Duration::from_secs(24), requests.recv()
+                ).await else { break };
+                if n == 47 { requests.close(); }
+                let result = tokio::time::timeout(Duration::from_secs(14), async {
+                    let bytes = framing::encode_with_spare(&ControllerMsg::PrivacyControl(value), SEAL_OVERHEAD);
+                    let sealed = crate::transport::seal(bytes.into(), &mut link.control.1).map_err(Problem::failed)?;
+                    crate::transport::write_sealed(&mut link.control.0, sealed).await.map_err(Problem::failed)?;
+                    match link.receiver.recv().await {
+                        Ok(FromHost::Control(HostMsg::DeviceAction(status))) => Ok(status),
+                        Ok(FromHost::Control(HostMsg::Bye(reason))) => Err(reason.into()),
+                        _ => Err(Problem::HostEnded),
+                    }
+                }).await.unwrap_or(Err(Problem::HostUnresponsive));
+                let failed = result.is_err();
+                if failed { requests.close(); }
+                let _ = reply.send(result);
+                if failed { break; }
+            }
+        });
+        response.await.unwrap_or(Err(Problem::HostEnded))
     }
 
     /// 使用已核实的电脑公钥单次连接。不建可重连的会话，不接入剪贴板；断线时不能推断成功，也不能重发。

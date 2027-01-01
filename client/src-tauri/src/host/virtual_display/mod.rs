@@ -1042,7 +1042,7 @@ pub(super) fn restore_persistent_privacy(host: &std::sync::Arc<super::gate::Desk
     let Some(key) = crate::config::privacy_controller() else {
         return;
     };
-    if !host.locally_paired(&key) || *host.view_only().borrow() {
+    if *host.view_only().borrow() {
         return;
     }
     HUB.wants.lock().unwrap().remembered = true;
@@ -1069,7 +1069,7 @@ pub(super) fn restore_persistent_privacy(host: &std::sync::Arc<super::gate::Desk
                     return;
                 }
                 drop(w);
-                if !host.locally_paired(&key) || *host.view_only().borrow()
+                if *host.view_only().borrow()
                     || crate::config::privacy_controller() != Some(key)
                     || apply_persistent_privacy(true) != Status::Unavailable
                 {
@@ -1099,6 +1099,7 @@ fn local_privacy_exit() {
 pub(crate) fn set_persistent_privacy(
     on: bool,
     _key: &[u8; 32],
+    _account: Option<&str>,
     permitted: impl FnOnce() -> bool,
 ) -> airhand_proto::session::DeviceActionStatus {
     use airhand_proto::session::DeviceActionStatus as Status;
@@ -1115,7 +1116,7 @@ pub(crate) fn set_persistent_privacy(
     }
     #[cfg(windows)]
     if on {
-        if let Err(e) = crate::config::save_privacy_controller(Some(_key)) {
+        if let Err(e) = crate::config::save_privacy_request(Some(_key), _account) {
             tracing::warn!("cannot save privacy request: {e:#}");
             if !HUB.wants.lock().unwrap().remembered {
                 clear_runtime_request();

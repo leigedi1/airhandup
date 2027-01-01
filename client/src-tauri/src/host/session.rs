@@ -254,14 +254,37 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
     // 端到端握手：没配对过、又没有配对码的控制端，在这里就被拒绝了（见 gate）。
     // 握手通过就开始采集（不等控制端的确认，省一个往返），确认了才在托盘里显示它（见 Platform::confirmed）。
     // 终端会话（见 super::terminal）不采集、不编码：另一个平台部分
+    let mut announced = false;
     let result = serve(
         inc,
         &*gate,
         VIDEO_QUEUE,
         audio::QUEUE,
         |admitted, action| {
-            gate.admitted(session_id, ip, admitted);
-            super::device_action::run(gate.clone(), admitted.key, action)
+            use airhand_proto::{handshake::DeviceAction, session::DeviceActionStatus as Status};
+            // 防窥通道不接管键鼠，不登记为独占桌面控制端。
+            let channel = admitted.mode == SessionMode::DeviceAction(DeviceAction::PrivacyChannel);
+            if !announced && !channel {
+                gate.admitted(session_id, ip, admitted);
+                announced = true;
+            }
+            let request = super::device_action::run(gate.clone(), admitted.key, action);
+            async move {
+                let result = request.await;
+                if !channel || result != Status::Accepted {
+                    return result;
+                }
+                // 驱动切换是异步的。直接在原连接返回实际状态，旧单次协议仍返回 Accepted。
+                for _ in 0..25 {
+                    let current = virtual_display::privacy_feedback();
+                    if current != Status::PrivacyPending &&
+                        !(action == DeviceAction::PrivacyOff && current == Status::PrivacyTemporary) {
+                        return current;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                virtual_display::privacy_feedback()
+            }
         },
         |admitted, senders| {
             let identity = (gate.clone(), ip, admitted.clone());
@@ -1168,6 +1191,7 @@ impl Platform for Desktop {
             return Ok(());
         }
         match req {
+            Request::PrivacyControl(_) => return Ok(()),
             Request::ViewOnly(on) => self.change_mode(on).await?,
             Request::Annotate { generation, action } => {
                 self.sync_annotations(false)?;

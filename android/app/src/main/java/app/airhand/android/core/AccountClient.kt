@@ -349,6 +349,16 @@ class AccountStore(context: Context) {
         return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
     }
 
+    internal fun preparePrivacy(device: SavedDevice, controllerKey: String, action: String): String? {
+        val snapshot = _flow.value
+        if (snapshot.user == null || snapshot.token.isEmpty() || baseUrl.isEmpty()) return null
+        val body = JSONObject().put("server", device.server).put("code", device.code)
+            .put("controllerKey", controllerKey).put("action", action)
+        val result = request("POST", "/api/privacy/prepare", body, snapshot.token, timeoutMs = 4_000)
+        if (_flow.value.token != snapshot.token) return null
+        return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+    }
+
     /** Small authenticated snapshot. No wallpapers, pairing or remote desktop session. */
     internal suspend fun devicePresence(address: String): Map<String, Boolean> = withContext(Dispatchers.IO) {
         val token = _flow.value.token

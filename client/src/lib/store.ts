@@ -62,6 +62,7 @@ const sessionMode = (s: Session): Draft["mode"] =>
 export type Confirm =
   | null
   | { kind: "close"; sessions: number }
+  | { kind: "disconnect"; id: string }
   | { kind: "newCode" }
   | { kind: "forgetPaired"; n: number }
   | { kind: "endTerminal"; n: number; session?: TerminalSession }

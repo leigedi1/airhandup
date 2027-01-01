@@ -4,8 +4,8 @@ plugins {
 }
 
 // Android 独立版本。1.0.12 起重置构建号，之后从 100012 递增。
-val appVersion = "1.0.20"
-val appVersionCode: Int = 100_020
+val appVersion = "1.0.21"
+val appVersionCode: Int = 100_021
 
 /** 从仓库根目录 .env（git-ignored）读取默认值，避免把服务器地址写进受跟踪文件 */
 val rootEnv: Map<String, String> by lazy {

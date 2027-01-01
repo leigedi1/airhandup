@@ -1199,6 +1199,9 @@ pub enum ControllerMsg {
     /// 只在收到 VirtualLayout 能力后发。整体替换本轮布局，不改变防窥开关。
     #[n(24)]
     VirtualLayout(#[n(0)] Vec<VirtualMonitor>),
+    /// Only on a PrivacyChannel. None reads the live state.
+    #[n(25)]
+    PrivacyControl(#[n(0)] Option<bool>),
 }
 
 impl ControllerMsg {
@@ -1220,6 +1223,7 @@ impl ControllerMsg {
             | Self::Mic { .. }
             | Self::Camera { .. }
             | Self::Annotate { .. }
+            | Self::PrivacyControl(_)
             | Self::Privacy { .. }
             | Self::Extend { .. }
             | Self::OrientExtension { .. }

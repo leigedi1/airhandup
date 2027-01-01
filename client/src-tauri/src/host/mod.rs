@@ -162,6 +162,8 @@ pub(crate) fn host_account_id() -> Option<String> {
 
 pub(crate) fn set_account_id(id: Option<String>) {
     let clean = id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    #[cfg(windows)]
+    let old_request = config::privacy_controller();
     if let Err(e) = config::save_account_id(clean.as_deref()) {
         warn!("can't save host account_id: {e:#}");
     }
@@ -172,6 +174,10 @@ pub(crate) fn set_account_id(id: Option<String>) {
         *current = clean;
         true
     });
+    #[cfg(windows)]
+    if old_request.is_some() && config::privacy_controller().is_none() {
+        virtual_display::clear_persistent_privacy();
+    }
 }
 
 /// 同时控制桌面的会话共用键鼠。只在创建新的一套时读取，不在改设置时插拔设备。

@@ -1470,6 +1470,11 @@ pub fn save_single_controller(on: bool) -> Result<()> {
 
 pub fn save_account_id(id: Option<&str>) -> Result<()> {
     edit(|doc| {
+        if doc.get("host").and_then(|h| h.get("privacy_account")).is_some()
+            && doc.get("account_id").and_then(Item::as_str) != id
+        {
+            forget_privacy(doc);
+        }
         put_account_id(doc, id);
         Ok(())
     })
@@ -1902,7 +1907,7 @@ fn host_security_in(doc: &DocumentMut) -> HostSecurity {
     s
 }
 
-// 只有仍在本机配对列表中的控制端才能留下跨重启的请求。
+// 本地配对或同账户单次授权。退出账户、撤销权限后不再恢复。
 #[cfg(windows)]
 fn remembered_privacy(doc: &DocumentMut) -> Option<[u8; 32]> {
     if PrivacyPolicy::from_doc(doc) == PrivacyPolicy::Disabled
@@ -1912,6 +1917,10 @@ fn remembered_privacy(doc: &DocumentMut) -> Option<[u8; 32]> {
     }
     let owner = doc.get("host")?.get("privacy_controller")?.as_str()?;
     let key = airhand_link::secure::unhex32(owner)?;
+    if let Some(account) = doc["host"].get("privacy_account") {
+        let id = account.as_str()?;
+        return (!id.is_empty() && doc.get("account_id").and_then(Item::as_str) == Some(id)).then_some(key);
+    }
     let paired = doc.get("paired")?.as_array_of_tables()?;
     paired.iter().any(|t| t.get("key").and_then(Item::as_str) == Some(owner)).then_some(key)
 }
@@ -1924,12 +1933,22 @@ pub(crate) fn privacy_controller() -> Option<[u8; 32]> {
 fn forget_privacy(doc: &mut DocumentMut) {
     if let Some(host) = doc.get_mut("host").and_then(Item::as_table_mut) {
         host.remove("privacy_controller");
+        host.remove("privacy_account");
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn put_privacy_controller(doc: &mut DocumentMut, key: Option<&[u8; 32]>) -> Result<()> {
+    put_privacy_request(doc, key, None)
+}
+
+#[cfg(windows)]
+fn put_privacy_request(doc: &mut DocumentMut, key: Option<&[u8; 32]>, account: Option<&str>) -> Result<()> {
+    forget_privacy(doc);
     if let Some(key) = key {
+        if let Some(account) = account {
+            host_table(doc)?["privacy_account"] = toml_edit::value(account);
+        }
         host_table(doc)?["privacy_controller"] = toml_edit::value(airhand_link::secure::hex(key));
         anyhow::ensure!(remembered_privacy(doc).as_ref() == Some(key), "privacy permission revoked");
     } else {
@@ -1940,9 +1959,14 @@ fn put_privacy_controller(doc: &mut DocumentMut, key: Option<&[u8; 32]>) -> Resu
 
 #[cfg(windows)]
 pub(crate) fn save_privacy_controller(key: Option<&[u8; 32]>) -> Result<()> {
+    save_privacy_request(key, None)
+}
+
+#[cfg(windows)]
+pub(crate) fn save_privacy_request(key: Option<&[u8; 32]>, account: Option<&str>) -> Result<()> {
     let mut edited = false;
     edit(|doc| {
-        put_privacy_controller(doc, key)?;
+        put_privacy_request(doc, key, account)?;
         edited = true;
         Ok(())
     })?;
@@ -2464,6 +2488,20 @@ mod tests {
         put_lock_on_end(&mut doc, true);
         let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
         assert!(parse(&again).unwrap().lock_on_end);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn account_privacy_is_bound_to_one_account_and_survives_restart() {
+        let mut doc = DocumentMut::new();
+        put_account_id(&mut doc, Some("42"));
+        put_privacy_request(&mut doc, Some(&[8; 32]), Some("42")).unwrap();
+        let mut doc = regenerate(Some(&doc.to_string())).unwrap();
+        assert_eq!(remembered_privacy(&doc), Some([8; 32]));
+        put_account_id(&mut doc, Some("43"));
+        assert_eq!(remembered_privacy(&doc), None);
+        put_account_id(&mut doc, None);
+        assert_eq!(remembered_privacy(&doc), None);
     }
 
     #[test]

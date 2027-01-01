@@ -24,8 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -34,7 +34,7 @@ import kotlin.concurrent.thread
  * 控制端与中转服务器的连接（Rust 的 `ControllerService`）：应用在前台、或者有会话时保持连接，
  * 掉线后 Rust 那边自动重连。应用退到后台、也没有会话一段时间后断开，省电。
  */
-class ControllerClient(private val settings: SettingsStore, val address: String, private val devices: DeviceStore) {
+class ControllerClient(private val settings: SettingsStore, val address: String, private val devices: DeviceStore, private val accounts: AccountStore) {
     private val lock = Any()
 
     @Volatile
@@ -68,57 +68,83 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     // 查询不占用设备操作队列。取消时即使旧 JNI 调用还在返回，也不能覆盖新指令的结果。
     private val privacyReads = mutableMapOf<String, Job>()
     private val privacyKeys = mutableMapOf<String, String>()
-    private val privacySlots = Semaphore(2)
+    // 授权和发送不能交错。特别是开关指令不能被同时发出的状态查询覆盖。
+    private val privacyLock = Mutex()
+    private val privacyAt = mutableMapOf<String, Long>()
+    private val privacyCooldown = mutableMapOf<String, Long>()
+
+    private suspend fun privacyCall(h: Long, device: SavedDevice, action: DeviceAction?): JSONObject? =
+        privacyLock.withLock {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val wire = action?.wire ?: "privacyStatus"
+            val pinned = device.hostKey?.takeIf { it.isNotBlank() }
+            val cloud = runCatching {
+                val key = JSONObject(Native.ctlCall(h, """{"cmd":"controllerPublicKey"}""")).getString("key")
+                accounts.preparePrivacy(device, key, wire)
+            }.getOrNull()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (cloud != null && pinned != null && !cloud.equals(pinned, true)) {
+                return@withLock JSONObject("""{"err":{"kind":"hostKeyChanged"}}""")
+            }
+            val key = pinned ?: cloud ?: return@withLock JSONObject("""{"ok":"pairingRequired"}""")
+            val target = device.copy(hostKey = key)
+            val command = if (action == null) Commands.privacyStatus(target) else Commands.deviceAction(target, action)
+            val reply = runCatching { JSONObject(Native.ctlCall(h, command.toString())) }.getOrNull()
+            if (reply?.optJSONObject("err")?.optString("kind") == "rateLimited") {
+                synchronized(lock) { privacyCooldown[device.id] = android.os.SystemClock.elapsedRealtime() + 60_000 }
+            }
+            reply
+        }
     private val _privacy = MutableStateFlow<Map<String, DevicePrivacy>>(emptyMap())
     internal val privacy = _privacy.asStateFlow()
 
     private fun invalidatePrivacyLocked(id: String) {
         privacyReads.remove(id)?.cancel()
         privacyKeys.remove(id)
+        privacyAt.remove(id)
         _privacy.value -= id
     }
 
     private fun syncPrivacyLocked(active: Boolean) {
         val candidates = if (!active) emptyMap() else devices.flow.value.filter {
-            it.server.equals(address, true) && !it.hostKey.isNullOrBlank() &&
+            it.server.equals(address, true) &&
                 (OsKind.of(it.hostOs) == OsKind.WINDOWS || OsKind.of(it.hostOs) == OsKind.MAC)
         }.associateBy { it.id }
         val online = devicePresence.value
         for (id in privacyKeys.keys.toList()) {
             val d = candidates[id]
-            if (d == null || d.hostKey != privacyKeys[id] || online[d.code] == false) {
+            if (d == null || d.hostKey.orEmpty() != privacyKeys[id] || online[d.code] == false) {
                 invalidatePrivacyLocked(id)
             }
         }
-        for (d in candidates.values) {
-            if (online[d.code] == true && d.id !in privacyKeys) refreshPrivacy(d)
-        }
     }
 
+    // 只在打开菜单、回到前台或操作结束后刷新；不再为设备列表创建连接。
     internal fun refreshPrivacy(device: SavedDevice) = synchronized(lock) {
         val h = handle
         val id = device.id
-        val key = device.hostKey ?: return@synchronized
+        val key = device.hostKey.orEmpty()
         val parent = presenceJob ?: return@synchronized
         if (h == 0L || !foreground || _server.value != ServerState.Connected ||
             device.code in _pendingActions.value || !device.server.equals(address, true) ||
-            devices.flow.value.none { it.id == id && it.hostKey == key }
+            devices.flow.value.none { it.id == id && it.hostKey.orEmpty() == key }
         ) return@synchronized
         if (privacyKeys[id] != key) invalidatePrivacyLocked(id)
-        if (id in privacyReads) return@synchronized
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < (privacyCooldown[id] ?: 0L)) {
+            _privacy.value += id to DevicePrivacy.UNKNOWN
+            return@synchronized
+        }
+        if (id in privacyReads || now - (privacyAt[id] ?: -5000L) < 1200L) return@synchronized
         privacyKeys[id] = key
         privacyReads[id] = CoroutineScope(parent + Dispatchers.IO).launch {
-            privacySlots.withPermit {
+            val reply = privacyCall(h, device, null)
+            synchronized(lock) {
                 ensureActive()
-                val reply = runCatching {
-                    JSONObject(Native.ctlCall(h, Commands.privacyStatus(device).toString()))
-                }.getOrNull()
-                synchronized(lock) {
-                    ensureActive()
-                    privacyReads.remove(id)
-                    if (handle == h && foreground && privacyKeys[id] == key) {
-                        _privacy.value += id to DevicePrivacy.parse(reply)
-                    }
+                privacyReads.remove(id)
+                if (handle == h && foreground && privacyKeys[id] == key) {
+                    privacyAt[id] = android.os.SystemClock.elapsedRealtime()
+                    _privacy.value += id to DevicePrivacy.parse(reply)
                 }
             }
         }
@@ -140,12 +166,17 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         account: AccountStore? = null,
     ): Problem? {
         if (!device.server.equals(address, ignoreCase = true)) return Problem("notConnected")
-        if (!action.isShutdownTimer && device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
+        val isPrivacy = action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF
+        if (!isPrivacy && !action.isShutdownTimer && device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
+        var feedback: DevicePrivacy? = null
         val h = synchronized(lock) {
+            if (isPrivacy && android.os.SystemClock.elapsedRealtime() < (privacyCooldown[device.id] ?: 0L)) {
+                return Problem("rateLimited")
+            }
             if (handle == 0L || server.value != ServerState.Connected) return Problem("notConnected")
             if (device.code in _pendingActions.value) return Problem("hostBusy")
             _pendingActions.value += device.code
-            if (action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF) {
+            if (isPrivacy) {
                 invalidatePrivacyLocked(device.id)
             }
             acquire()
@@ -153,6 +184,16 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         }
         return try {
             withContext(Dispatchers.IO) {
+                if (isPrivacy) {
+                    val reply = privacyCall(h, device, action)
+                    val report = DevicePrivacy.parse(reply)
+                    feedback = report
+                    return@withContext when (report) {
+                        DevicePrivacy.ON, DevicePrivacy.OFF, DevicePrivacy.TEMPORARY, DevicePrivacy.PENDING -> null
+                        DevicePrivacy.FAILED -> Problem("deviceActionFailed")
+                        else -> DeviceAction.problem(reply)
+                    }
+                }
                 // 先取得本次定时授权，仍由原握手核对公钥。已配对设备在账户服务离线时也可用。
                 val target = if (action.isShutdownTimer) {
                     val pinned = device.hostKey?.takeIf { it.isNotBlank() }
@@ -175,8 +216,11 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
         } finally {
             synchronized(lock) {
                 _pendingActions.value -= device.code
-                if (action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF) {
-                    refreshPrivacy(device)
+                if (isPrivacy && handle == h && foreground && _server.value == ServerState.Connected &&
+                    devices.flow.value.any { it.id == device.id && it.hostKey == device.hostKey }) {
+                    privacyKeys[device.id] = device.hostKey.orEmpty()
+                    privacyAt[device.id] = android.os.SystemClock.elapsedRealtime()
+                    _privacy.value += device.id to (feedback ?: DevicePrivacy.UNKNOWN)
                 }
                 release()
             }

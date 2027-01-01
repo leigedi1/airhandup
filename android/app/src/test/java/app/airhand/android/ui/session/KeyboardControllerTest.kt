@@ -21,6 +21,20 @@ class KeyboardControllerTest {
     }
 
     @Test
+    fun commaNeverErasesCommittedOrComposingChinese() {
+        val edits = ImeEdits(kb)
+        kb.text("你好")
+        edits.delete(2, 0)
+        edits.commit("", "，")
+        edits.commit("微信", ",")
+        edits.commit("ni", "你，")
+        assertEquals(listOf("text:你好", "text:，", "text:微信,", "text:你，"), sent)
+        edits.delete(1, 0)
+        edits.flush()
+        assertEquals(6, sent.size)
+    }
+
+    @Test
     fun plainTextIsSentAsText() {
         kb.text("你好 world")
         assertEquals(listOf("text:你好 world"), sent)

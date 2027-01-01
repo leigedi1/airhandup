@@ -75,6 +75,7 @@ export function RemoteTabs({ popup, active }: { popup: Popout; active?: RemoteSe
 
 export function RemoteFrameButtons({ popup }: { popup: Popout }) {
   const t = useT();
+  const confirmClose = useRef<HTMLDialogElement>(null);
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let timer: number;
@@ -99,9 +100,23 @@ export function RemoteFrameButtons({ popup }: { popup: Popout }) {
         onClick={() => void frame(popup, "toggleMaximize")?.then(setMaximized)}>
         {maximized ? <IconWinRestore /> : <IconWinMaximize />}
       </button>
-      <button type="button" className="win-btn close" title={t("remote.closeAll")} onClick={() => popup.close()}>
+      <button type="button" className="win-btn close" title={t("remote.closeAll")} onClick={() => {
+        const state = store.get();
+        if (state.openingTab?.popup === popup || state.sessions.some(s => isDesktop(s) && s.sessionWindow === popup && s.state !== "closed")) {
+          confirmClose.current?.showModal();
+        } else popup.close();
+      }}>
         <IconWinClose />
       </button>
+      <dialog className="remote-close-dialog" ref={confirmClose} aria-label={t("confirm.close.title")}
+        onKeyDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+        <strong>{t("confirm.close.title")}</strong>
+        <p>{t("remote.closePrompt")}</p>
+        <div>
+          <button className="secondary-btn" type="button" onClick={() => confirmClose.current?.close()}>{t("confirm.cancel")}</button>
+          <button className="danger-btn" type="button" onClick={() => popup.close()}>{t("confirm.close.ok")}</button>
+        </div>
+      </dialog>
     </div>
   );
 }

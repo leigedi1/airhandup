@@ -1450,6 +1450,15 @@ function UpdatesPage({ u }: { u: UpdateStatus }) {
   const t = useT();
   const updates = api.updates!;
   const release = "release" in u ? u.release : null;
+  // 进入页面时核对自动检查留下的旧提示。状态变化不触发第二次检查。
+  const checkedOnOpen = useRef(false);
+  useEffect(() => {
+    if (checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    if (u.autoCheck && (u.state === "available" || (u.state === "failed" && u.problem.kind === "corrupted"))) {
+      void updates.check();
+    }
+  }, [u, updates]);
   const pct = u.state === "downloading" && u.total > 0 ? Math.min(100, Math.floor((u.received * 100) / u.total)) : 0;
   const showRestartHint = u.canInstall && (u.state === "available" || (u.state === "failed" && release));
   const installing = u.state === "downloading" || u.state === "installing";
@@ -1474,9 +1483,16 @@ function UpdatesPage({ u }: { u: UpdateStatus }) {
             </div>
           )}
           {release && (
-            <button className="text-btn left" onClick={() => void updates.openPage()}>
-              {t("update.notes")}
-            </button>
+            <div className="update-links">
+              <button className="text-btn" onClick={() => void updates.openPage()}>
+                {t("update.notes")}
+              </button>
+              {!installing && (
+                <button className="text-btn" onClick={() => void updates.check()}>
+                  {t("update.check")}
+                </button>
+              )}
+            </div>
           )}
           {showRestartHint && <div className="row-desc">{t("update.restartHint")}</div>}
           {!u.canInstall && release && <div className="row-desc">{t("update.manualHint")}</div>}

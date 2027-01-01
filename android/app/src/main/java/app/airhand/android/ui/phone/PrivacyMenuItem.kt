@@ -29,7 +29,6 @@ import app.airhand.android.core.OsKind
 import app.airhand.android.core.ServerState
 import app.airhand.android.data.SavedDevice
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 /** 卡片、列表和设备详情使用同一份实时状态。只有菜单可见时才继续核对。 */
 @Composable
@@ -44,19 +43,25 @@ internal fun PrivacyMenuItem(
     val reports by client.privacy.collectAsState()
     val server by client.server.collectAsState()
     val offline = online == false || server != ServerState.Connected
-    val state = if (device.hostKey.isNullOrBlank()) DevicePrivacy.PAIR else reports[device.id]
+    val state = reports[device.id]
     var dialog by remember(device.id, device.hostKey, state, offline) { mutableStateOf(false) }
     LaunchedEffect(owner, client, device.id, device.hostKey, offline, busy) {
-        if (offline || busy || device.hostKey.isNullOrBlank()) return@LaunchedEffect
+        if (offline || busy) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (isActive) {
+            client.refreshPrivacy(device)
+        }
+    }
+    LaunchedEffect(device.id, state, offline, busy) {
+        if (state == DevicePrivacy.UNKNOWN && !busy && !offline) {
+            // 短暂断线后只补查一次，不重发开关。限流冷却期间不发请求。
+            delay(2200)
+            client.refreshPrivacy(device)
+        }
+        if (state == DevicePrivacy.PENDING && !busy && !offline) {
+            for (wait in listOf(1800L, 3000L, 6000L)) {
+                delay(wait)
+                if (client.privacy.value[device.id] != DevicePrivacy.PENDING) break
                 client.refreshPrivacy(device)
-                delay(1500)
-                when (client.privacy.value[device.id]) {
-                    null, DevicePrivacy.PENDING -> Unit
-                    DevicePrivacy.UNKNOWN, DevicePrivacy.PAIR, DevicePrivacy.UNAVAILABLE -> break
-                    else -> delay(8500)
-                }
             }
         }
     }

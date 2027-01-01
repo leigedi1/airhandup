@@ -302,6 +302,8 @@ pub enum DeviceAction {
     PrivacyOff,
     /// 只读查询。不会开关防窥或启动远程桌面。
     PrivacyStatus,
+    /// 短时复用同一个已验证的连接，仅接收防窥操作。
+    PrivacyChannel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -342,6 +344,7 @@ impl<C> Encode<C> for DeviceAction {
             Self::PrivacyOn => e.u8(6)?,
             Self::PrivacyOff => e.u8(7)?,
             Self::PrivacyStatus => e.u8(8)?,
+            Self::PrivacyChannel => e.u8(9)?,
         };
         Ok(())
     }
@@ -366,6 +369,7 @@ impl<'b, C> Decode<'b, C> for DeviceAction {
             6 => Ok(Self::PrivacyOn),
             7 => Ok(Self::PrivacyOff),
             8 => Ok(Self::PrivacyStatus),
+            9 => Ok(Self::PrivacyChannel),
             _ => Err(Error::message("unknown device action")),
         }
     }

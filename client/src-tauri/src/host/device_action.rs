@@ -67,23 +67,35 @@ fn timer_minutes(action: DeviceAction) -> Option<u16> {
 }
 
 // 只核销当前握手对应的单次请求，不信任控制端自行填写的账户 ID。
-fn consume_timer_request(
+fn consume_device_request(
     account: &str,
     host: &PublicKey,
     controller: &PublicKey,
-    minutes: u16,
+    action: DeviceAction,
 ) -> bool {
     use airhand_link::secure::hex;
     let base = env!("AIRHAND_ACCOUNT_URL").trim_end_matches('/');
     if cfg!(test) || !base.starts_with("https://") {
         return false;
     }
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "accountId": account,
         "hostKey": hex(host),
         "controllerKey": hex(controller),
-        "minutes": minutes,
     });
+    let route = if let Some(minutes) = timer_minutes(action) {
+        payload["minutes"] = minutes.into();
+        "timer"
+    } else {
+        let name = match action {
+            DeviceAction::PrivacyOn => "privacyOn",
+            DeviceAction::PrivacyOff => "privacyOff",
+            DeviceAction::PrivacyStatus => "privacyStatus",
+            _ => return false,
+        };
+        payload["action"] = name.into();
+        "privacy"
+    };
     let agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
@@ -91,7 +103,7 @@ fn consume_timer_request(
         .build()
         .new_agent();
     let Ok(mut reply) = agent
-        .post(format!("{base}/api/timer/consume"))
+        .post(format!("{base}/api/{route}/consume"))
         .header("Content-Type", "application/json")
         .send(payload.to_string().as_bytes())
     else {
@@ -108,7 +120,7 @@ pub(super) async fn run(
     key: PublicKey,
     action: DeviceAction,
 ) -> DeviceActionStatus {
-    run_with_account(gate, key, action, &super::HOST_ACCOUNT_ID, consume_timer_request).await
+    run_with_account(gate, key, action, &super::HOST_ACCOUNT_ID, consume_device_request).await
 }
 
 async fn run_with_account(
@@ -116,7 +128,7 @@ async fn run_with_account(
     key: PublicKey,
     action: DeviceAction,
     account_id: &tokio::sync::watch::Sender<Option<String>>,
-    consume: impl FnOnce(&str, &PublicKey, &PublicKey, u16) -> bool + Send + 'static,
+    consume: impl FnOnce(&str, &PublicKey, &PublicKey, DeviceAction) -> bool + Send + 'static,
 ) -> DeviceActionStatus {
     let mut account_grant = None;
     if !matches!(
@@ -124,7 +136,9 @@ async fn run_with_account(
         DeviceAction::LockScreen
     ) && !gate.locally_paired(&key)
     {
-        let Some(minutes) = timer_minutes(action) else {
+        if timer_minutes(action).is_none() && !matches!(action,
+            DeviceAction::PrivacyOn | DeviceAction::PrivacyOff | DeviceAction::PrivacyStatus
+        ) {
             return DeviceActionStatus::PairingRequired;
         };
         let login = account_id.subscribe();
@@ -133,7 +147,7 @@ async fn run_with_account(
         };
         let host = *gate.identity().public();
         let accepted = tokio::task::spawn_blocking(move || {
-            consume(&account, &host, &key, minutes)
+            consume(&account, &host, &key, action)
         })
         .await
         .unwrap_or(false);
@@ -185,17 +199,23 @@ async fn run_with_account(
             }
             true
         }
+        DeviceAction::PrivacyChannel => return DeviceActionStatus::Unavailable,
         DeviceAction::PrivacyStatus => return super::virtual_display::privacy_feedback(),
         DeviceAction::PrivacyOn | DeviceAction::PrivacyOff => {
             if cfg!(test) {
                 return DeviceActionStatus::Accepted;
             }
-            return tokio::task::spawn_blocking(move || {
+            let status = tokio::task::spawn_blocking(move || {
+                let owner = account_grant.as_ref().and_then(|login| login.borrow().clone());
                 super::virtual_display::set_persistent_privacy(
-                    action == DeviceAction::PrivacyOn, &key,
-                    || gate.locally_paired(&key) && !*gate.view_only().borrow(),
+                    action == DeviceAction::PrivacyOn, &key, owner.as_deref(),
+                    || !*gate.view_only().borrow() && match &account_grant {
+                        Some(login) => !login.has_changed().unwrap_or(true),
+                        None => gate.locally_paired(&key),
+                    },
                 )
             }).await.unwrap_or(DeviceActionStatus::Failed);
+            return status;
         }
     };
     if accepted {
@@ -272,7 +292,7 @@ mod tests {
     static ACCESS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
-    async fn same_account_can_set_and_cancel_only_the_timer_without_pairing() {
+    async fn account_grants_are_scoped_and_never_pair_the_device() {
         let _guard = ACCESS.lock().await;
         let gate = DesktopGate::load(crate::status::new_hub());
         let (login, _) = tokio::sync::watch::channel(Some("42".to_owned()));
@@ -283,10 +303,18 @@ mod tests {
             let status = run_with_account(
                 gate.clone(), key, action, &login,
                 move |account, host, phone, minutes| {
-                    account == "42" && *host == host_key && *phone == key && minutes == expected
+                    account == "42" && *host == host_key && *phone == key && timer_minutes(minutes) == Some(expected)
                 },
             ).await;
             assert_eq!(status, DeviceActionStatus::Accepted);
+            assert!(!gate.locally_paired(&key));
+        }
+        for action in [DeviceAction::PrivacyOn, DeviceAction::PrivacyOff] {
+            assert_eq!(run_with_account(gate.clone(), key, action, &login,
+                move |account, host, phone, requested| account == "42" && *host == host_key
+                    && *phone == key && requested == action).await, DeviceActionStatus::Accepted);
+            assert_eq!(run_with_account(gate.clone(), key, action, &login, |_,_,_,_| false).await,
+                DeviceActionStatus::PairingRequired);
             assert!(!gate.locally_paired(&key));
         }
         for action in [DeviceAction::Shutdown, DeviceAction::Restart] {

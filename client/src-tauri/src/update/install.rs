@@ -146,6 +146,7 @@ pub(super) fn releases(
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
     let resp = agent
         .get(format!("{proxy}{url}"))
+        .header("Cache-Control", "no-cache")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call();
@@ -201,6 +202,7 @@ pub(super) fn check(
     };
     let text = agent
         .get(url)
+        .header("Cache-Control", "no-cache")
         .call()
         .map_err(net)?
         .body_mut()
@@ -238,7 +240,7 @@ fn new_download_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// 已经校验过的安装包。即使校验值来自 SHA256SUMS.txt，重试时也不用再联网取一次。
+/// 已校验的安装包。重试时还要确认当前发布的校验值没有变化。
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Download {
     pub(super) path: PathBuf,
@@ -248,12 +250,12 @@ pub(super) struct Download {
 
 impl Download {
     /// 用户上次没有授权：只复用同一个发布文件，而且要重新校验磁盘上的内容。
-    pub(super) fn reuse(self, asset: &Asset) -> Option<Self> {
+    fn reuse(self, asset: &Asset, expected: [u8; 32]) -> Option<Self> {
         let dir = self.path.parent()?;
         if !dir.symlink_metadata().ok()?.is_dir() {
             return None;
         }
-        if self.asset == *asset && self.verify().unwrap_or(false) {
+        if self.asset == *asset && self.expected == expected && self.verify().unwrap_or(false) {
             debug!("reusing {}", self.path.display());
             return Some(self);
         }
@@ -282,6 +284,7 @@ impl Download {
 pub(super) fn download(
     agent: &ureq::Agent,
     asset: &Asset,
+    cached: Option<Download>,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Download, UpdateProblem> {
     let net = |e: ureq::Error| UpdateProblem::Network {
@@ -293,7 +296,7 @@ pub(super) fn download(
     let expected = match (asset.sha256, &asset.sums) {
         (Some(h), _) => h,
         (None, Some(url)) => {
-            let mut r = agent.get(url).call().map_err(net)?;
+            let mut r = agent.get(url).header("Cache-Control", "no-cache").call().map_err(net)?;
             let text = r
                 .body_mut()
                 .with_config()
@@ -305,9 +308,14 @@ pub(super) fn download(
         // 没法校验：不装
         (None, None) => return Err(UpdateProblem::Corrupted),
     };
-    let dir = new_download_dir().map_err(io)?;
-    let path = dir.join(&asset.name);
-    let resp = agent.get(&asset.url).call().map_err(net)?;
+    if let Some(file) = cached.and_then(|d| d.reuse(asset, expected)) {
+        return Ok(file);
+    }
+    let resp = agent
+        .get(&asset.url)
+        .header("Cache-Control", "no-cache")
+        .call()
+        .map_err(net)?;
     let total = resp
         .body()
         .content_length()
@@ -316,6 +324,8 @@ pub(super) fn download(
     if total > MAX_SIZE {
         return Err(UpdateProblem::Corrupted);
     }
+    let dir = new_download_dir().map_err(io)?;
+    let path = dir.join(&asset.name);
     let mut reader = resp.into_body().into_reader();
     let mut file = std::fs::File::create(&path).map_err(io)?;
     let mut hasher = Sha256::new();

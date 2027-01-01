@@ -568,7 +568,10 @@ export class RemoteInput {
       if (this._mode === "auto" && !this.locked && this.remoteHidden && !this.userUnlocked && move) {
         // 光标隐藏着一直在移动（第一人称游戏）：锁定，指针才不会碰到屏幕边就停下。刚被拒绝过就等一会儿再试
         const now = performance.now();
-        if (this.hiddenMoveSince === null) this.hiddenMoveSince = now;
+        const win = this.canvas.ownerDocument?.defaultView;
+        if (!e.buttons && win && Math.min(e.clientX, e.clientY, win.innerWidth - e.clientX, win.innerHeight - e.clientY) <= 64
+            && this.canvas.closest(".immersive")) this.hiddenMoveSince = null;
+        else if (this.hiddenMoveSince === null) this.hiddenMoveSince = now;
         else if (now - this.hiddenMoveSince >= AUTO_LOCK_AFTER_MS && now >= this.lockRetryAt) this.lock();
       }
       if (buttons.length) this.enqueue(buttons, true);

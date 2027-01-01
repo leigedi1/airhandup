@@ -164,7 +164,7 @@ def init_db() -> None:
         DB.execute("""CREATE TEMP TABLE IF NOT EXISTS timer_requests (
             user_id INTEGER, server TEXT, code TEXT, host_key TEXT, controller_key TEXT,
             minutes INTEGER, host_session TEXT, phone_session TEXT, expires INTEGER,
-            PRIMARY KEY(user_id, host_key, controller_key)
+            PRIMARY KEY(user_id, host_key, controller_key, minutes)
         )""")
         if "proof_key" not in {col["name"] for col in DB.execute("PRAGMA table_info(sessions)")}:
             DB.execute("ALTER TABLE sessions ADD COLUMN proof_key TEXT")
@@ -454,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/account/password", "/api/account/email")
         files = path == "/api/localsendup"
         devices = path in ("/api/devices/sync", "/api/devices", "/api/timer/prepare", "/api/timer/consume")
-        status = path in ("/api/devices/presence", "/api/devices/heartbeat")
+        status = path in ("/api/devices/presence", "/api/devices/heartbeat", "/api/privacy/prepare", "/api/privacy/consume")
         if status or files or auth or devices or path == "/api/auth/send-code":
             limit = 120 if files or status else 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
             if not _limits.allow((path, ip), limit):
@@ -622,14 +622,22 @@ class Handler(BaseHTTPRequestHandler):
             DB.execute("DELETE FROM email_codes WHERE email=(SELECT email FROM users WHERE id=?)", (row["user_id"],))
         return self._json(200, {"ok": True})
 
-    def _timer(self, path, body):
-        # 0 只表示取消。授权不能用于立即关机或重启。
-        minutes, key = body.get("minutes"), body.get("controllerKey")
-        if (type(minutes) is not int or not 0 <= minutes <= 1440 or
+    def _device_grant(self, path, body):
+        # Separate namespaces. A status grant cannot switch the screen or trigger a timer.
+        privacy = path.startswith("/api/privacy/")
+        if privacy:
+            action = body.get("action")
+            if action not in ("privacyOn", "privacyOff", "privacyStatus"):
+                return self._json(400, {"error": "防窥操作无效"})
+            minutes = {"privacyOn": -1, "privacyOff": -2, "privacyStatus": -3}[action]
+        else:
+            minutes = body.get("minutes")
+        key = body.get("controllerKey")
+        if (type(minutes) is not int or (not privacy and not 0 <= minutes <= 1440) or
                 not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key)):
             return self._json(400, {"error": "定时参数无效"})
         now = int(time.time())
-        if path == "/api/timer/prepare":
+        if path.endswith("/prepare"):
             user = self._user()
             if not user or not self.proof:
                 return self._json(401, {"error": "请重新登录"})
@@ -642,6 +650,9 @@ class Handler(BaseHTTPRequestHandler):
                     WHERE d.user_id=? AND d.server=? AND d.code=? AND s.expires_at>?
                     """, (user["id"], server, code, now)).fetchone()
                 if row:
+                    DB.execute("""DELETE FROM timer_requests WHERE user_id=? AND host_key=?
+                                  AND controller_key=? AND (minutes < 0)=?""",
+                               (user["id"], row["timer_key"], key, int(privacy)))
                     DB.execute("INSERT OR REPLACE INTO timer_requests VALUES(?,?,?,?,?,?,?,?,?)",
                                (user["id"], server, code, row["timer_key"], key, minutes,
                                 row["timer_session"], hash_token(self._bearer()), now + 30))
@@ -723,8 +734,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if path == "/api/localsendup":
             return self._file_presence(body)
-        if path in ("/api/timer/prepare", "/api/timer/consume"):
-            return self._timer(path, body)
+        if path in ("/api/timer/prepare", "/api/timer/consume", "/api/privacy/prepare", "/api/privacy/consume"):
+            return self._device_grant(path, body)
         if path in BIOMETRIC_PATHS:
             return self._biometric(path, body)
         if path == "/api/auth/register":

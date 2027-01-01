@@ -299,6 +299,9 @@ const en: Record<MsgKey, Msg> = {
   "update.problem.noPermission": "no permission to replace Airhandup; update from an administrator account or download it from the release page",
   "update.problem.install": "installation failed ({detail})",
 
+  "confirm.disconnect.title": "Disconnect this session?",
+  "confirm.disconnect.body": "Other sessions will stay connected.",
+  "confirm.disconnect.ok": "Disconnect",
   "confirm.close.title": "Close the window?",
   "confirm.close.body": (p) =>
     `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected. Airhandup keeps running in the tray, so this computer can still be controlled.`,
@@ -380,6 +383,7 @@ const en: Record<MsgKey, Msg> = {
 
   "devices.title": "My devices",
   "remote.add": "Connect another device",
+  "remote.closePrompt": "All remote sessions in this window will disconnect.",
   "remote.closeAll": "Disconnect all tabs and close this window",
   "deviceOp.lockScreen": "Lock screen",
   "deviceOp.shutdown": "Shut down",

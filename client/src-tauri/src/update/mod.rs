@@ -191,7 +191,7 @@ pub enum UpdateState {
     Installing {
         release: Release,
     },
-    /// 检查、下载或者安装失败了。`release`：已经找到的新版本（重试就是再装一次）
+    /// 检查、下载或者安装失败了。`release`：已经找到的新版本（仅供显示，重试会重新查询）
     Failed {
         problem: UpdateProblem,
         release: Option<Release>,
@@ -377,8 +377,12 @@ pub fn sum_of(sums: &str, name: &str) -> Option<[u8; 32]> {
 enum Cmd {
     /// 检查（`manual`：用户点的，失败了要说）
     Check { manual: bool },
-    /// 下载、安装找到的新版本（还没找过就先检查）
-    Install,
+    /// 记住点击时的来源，不从界面取旧的安装包信息。
+    Install {
+        channel: Channel,
+        proxy: Option<String>,
+        open_page: bool,
+    },
     /// 打开、关掉了自动检查
     Auto,
 }
@@ -405,11 +409,13 @@ impl Updater {
                 ..
             }
         );
-        if !st.can_install || no_permission {
-            open_url(&page_of(st.state.release()));
-            return;
+        if !st.state.busy() {
+            let _ = self.tx.send(Cmd::Install {
+                channel: st.channel,
+                proxy: st.proxy,
+                open_page: !st.can_install || no_permission,
+            });
         }
-        let _ = self.tx.send(Cmd::Install);
     }
 
     /// 换通道或加速源，先清掉原来的候选版本（包括失败重试），不让它沿用旧的下载地址。
@@ -496,6 +502,8 @@ pub fn start(
     let worker = Worker {
         hub: hub.clone(),
         repo,
+        key: manifest::PUBLIC_KEY,
+        current: Version::parse(crate::config::VERSION).expect("CARGO_PKG_VERSION is semver"),
         target,
         restart: Box::new(restart),
         agent: install::agent(),
@@ -513,6 +521,8 @@ pub fn start(
 
 struct Worker {
     hub: StatusHub,
+    current: Version,
+    key: Option<&'static str>,
     repo: &'static str,
     target: Target,
     restart: Box<dyn Fn() + Send>,
@@ -544,7 +554,9 @@ impl Worker {
             }
             match cmd {
                 Some(Cmd::Check { manual }) => self.check(manual),
-                Some(Cmd::Install) => self.install(),
+                Some(Cmd::Install { channel, proxy, open_page }) => {
+                    self.install(channel, proxy.as_deref(), open_page);
+                }
                 // 刚打开自动检查：过一会儿就查（不用等 6 小时）
                 Some(Cmd::Auto) => next = next.min(Instant::now() + Duration::from_secs(5)),
                 None if auto => {
@@ -578,14 +590,13 @@ impl Worker {
         }
         let channel = status.channel;
         self.set(UpdateState::Checking);
-        let current = Version::parse(crate::config::VERSION).expect("CARGO_PKG_VERSION is semver");
         let next = match install::check(
             &self.agent,
             self.repo,
             channel,
-            &current,
+            &self.current,
             status.proxy.as_deref().unwrap_or_default(),
-            manifest::PUBLIC_KEY,
+            self.key,
         ) {
             Ok(found) => {
                 match &found {
@@ -626,10 +637,8 @@ impl Worker {
     }
 
     fn prepare_installer(&mut self, release: &Release) -> Result<install::Download, UpdateProblem> {
-        if let Some(file) = self.declined.take().and_then(|d| d.reuse(&release.asset)) {
-            return Ok(file);
-        }
         info!(version = release.version, "downloading the update");
+        let cached = self.declined.take();
         let mut shown = (0u64, Instant::now());
         let progress = |received: u64, total: u64| {
             // 托盘菜单每次都要重建：百分之一以上、隔 300 毫秒以上才更新
@@ -646,7 +655,7 @@ impl Worker {
                 total,
             });
         };
-        install::download(&self.agent, &release.asset, progress)
+        install::download(&self.agent, &release.asset, cached, progress)
     }
 
     fn failed(&self, release: Release, problem: UpdateProblem) {
@@ -657,36 +666,62 @@ impl Worker {
         });
     }
 
-    fn install(&mut self) {
-        let mut release = self.hub.borrow().update.state.release().cloned();
-        if self.hub.borrow().update.state.busy() {
-            return;
+    /// 检查和安装之间可能隔了几天，同名文件也可能换过。只下载本次检查选出的安装包。
+    fn install(&mut self, channel: Channel, proxy: Option<&str>, open_page: bool) {
+        let same_source = |u: &UpdateStatus| u.channel == channel && u.proxy.as_deref() == proxy;
+        {
+            let status = self.hub.borrow();
+            if !same_source(&status.update) || status.update.state.busy() {
+                return;
+            }
         }
-        if release.is_none() {
+
+        let mut mismatch: Option<Asset> = None;
+        let (release, file) = loop {
             self.check(true);
-            match &self.hub.borrow().update.state {
-                UpdateState::Available { release: r } => release = Some(r.clone()),
-                _ => return,
-            }
-        }
-        let Some(release) = release else { return };
-        // 在拿到候选版本和锁定下载之间，用户可能切换了加速源。复用缓存也要先锁定。
-        if !self.hub.send_if_modified(|s| {
-            if s.update.state.busy() || s.update.state.release() != Some(&release) {
-                return false;
-            }
-            s.update.state = UpdateState::Downloading {
-                release: release.clone(),
-                received: 0,
-                total: release.asset.size,
+            let release = {
+                let status = self.hub.borrow();
+                if !same_source(&status.update) {
+                    return;
+                }
+                let UpdateState::Available { release } = &status.update.state else {
+                    return;
+                };
+                release.clone()
             };
-            true
-        }) {
-            return;
-        }
-        let file = match self.prepare_installer(&release) {
-            Ok(f) => f,
-            Err(p) => return self.failed(release, p),
+            if open_page {
+                open_url(&release.page);
+                return;
+            }
+
+            // 锁定刚检查到的版本后才能下载或复用已校验的文件。
+            if !self.hub.send_if_modified(|s| {
+                if !same_source(&s.update)
+                    || !matches!(&s.update.state, UpdateState::Available { release: r } if r == &release)
+                {
+                    return false;
+                }
+                s.update.state = UpdateState::Downloading {
+                    release: release.clone(),
+                    received: 0,
+                    total: release.asset.size,
+                };
+                true
+            }) {
+                return;
+            }
+            if mismatch.as_ref() == Some(&release.asset) {
+                return self.failed(release, UpdateProblem::Corrupted);
+            }
+            match self.prepare_installer(&release) {
+                Ok(file) => break (release, file),
+                // 发布恰好在检查与下载之间变化时，再查一次。相同的损坏文件不反复下载。
+                Err(UpdateProblem::Corrupted) if mismatch.is_none() => {
+                    mismatch = Some(release.asset);
+                    self.set(UpdateState::Checking);
+                }
+                Err(problem) => return self.failed(release, problem),
+            }
         };
         info!(version = release.version, "installing the update");
         self.set(UpdateState::Installing {
@@ -701,6 +736,7 @@ impl Worker {
             // 等到了（例如装的是别的地方的那一份）就当装好了，再查一次
             Ok(install::Done::InstallerExited) => {
                 info!("the installer finished");
+                self.set(UpdateState::Checking);
                 self.check(false);
             }
             Err(p) => {
@@ -1052,7 +1088,7 @@ mod tests {
             assert_eq!(r.asset.size, 3);
             assert_eq!(r.asset.url, download);
             assert_eq!(r.asset.sums, None);
-            let file = install::download(&agent, &r.asset, |_, _| {}).unwrap();
+            let file = install::download(&agent, &r.asset, None, |_, _| {}).unwrap();
             std::fs::remove_dir_all(file.path.parent().unwrap()).unwrap();
             assert_eq!(
                 rx.try_iter().collect::<Vec<_>>(),
@@ -1115,85 +1151,222 @@ mod tests {
         assert!(verify(FIXTURE, REPO, &candidate, SUFFIX).is_none());
     }
 
-    #[test]
-    fn retry_after_declining_install() {
+    // 联合发布的标签和桌面版本独立。使用真实的选择、下载与校验逻辑，绝不启动安装包。
+    fn desktop_release(tag: &str, version: &str, bytes: &str) -> serde_json::Value {
         use sha2::{Digest, Sha256};
+        let name = format!("Airhandup_{version}_{ASSET_SUFFIX}");
+        let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+        serde_json::json!({
+            "tag_name": tag,
+            "assets": [
+                {"name": name, "browser_download_url": format!("{base}/{name}"),
+                 "digest": format!("sha256:{:x}", Sha256::digest(bytes.as_bytes())),
+                 "size": bytes.len()},
+                {"name":"SHA256SUMS.txt", "browser_download_url": format!("{base}/SHA256SUMS.txt")}
+            ]
+        })
+    }
+
+    fn mock_updater(
+        serve: impl Fn(&str) -> (u16, String) + Send + Sync + 'static,
+    ) -> (Worker, mpsc::Receiver<String>) {
         use ureq::http::{Request, Response};
         use ureq::middleware::MiddlewareNext;
 
-        // 用本地数据模拟发布，记录所有请求（包括 SHA256SUMS.txt）。
-        let mut release = Release {
-            version: "0.4.1".into(),
-            prerelease: false,
-            page: String::new(),
-            asset: Asset {
-                name: "setup".into(),
-                url: "https://example.invalid/setup".into(),
-                size: 3,
-                sha256: None,
-                sums: Some("https://example.invalid/SHA256SUMS.txt".into()),
-            },
-        };
         let (tx, requests) = mpsc::channel();
         let agent = ureq::Agent::config_builder()
             .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
-                tx.send(()).unwrap();
-                let data = match req.uri().path() {
-                    "/SHA256SUMS.txt" => format!("{:x}  setup", Sha256::digest(b"abc")),
-                    "/setup" | "/new" => "abc".to_owned(),
-                    path => panic!("unexpected request: {path}"),
-                };
+                assert_eq!(req.headers()["cache-control"], "no-cache");
+                let path = req.uri().path();
+                tx.send(path.to_owned()).unwrap();
+                let (status, data) = serve(path);
+                // 中间件直接返回响应会跳过 ureq 的 HTTP 错误转换。
+                if status != 200 {
+                    return Err(ureq::Error::StatusCode(status));
+                }
                 Ok(Response::new(ureq::Body::builder().data(data)))
             })
             .build()
             .new_agent();
-        let mut worker = Worker {
+        let worker = Worker {
             hub: crate::status::new_hub(),
+            current: Version::parse("1.0.18").unwrap(),
+            key: None,
             repo: REPO,
             target: Target::Decline,
             restart: Box::new(|| unreachable!()),
             agent,
             declined: None,
         };
-        let attempt = |w: &mut Worker, expected_requests| {
-            w.install();
-            assert_eq!(requests.try_iter().count(), expected_requests);
-            assert!(matches!(
-                w.hub.borrow().update.state,
-                UpdateState::Failed {
-                    problem: UpdateProblem::Declined,
-                    release: Some(_),
+        (worker, requests)
+    }
+
+    fn simulated_install(worker: &mut Worker) -> std::path::PathBuf {
+        worker.install(Channel::Stable, None, false);
+        assert!(matches!(
+            worker.hub.borrow().update.state,
+            UpdateState::Failed { problem: UpdateProblem::Declined, release: Some(_) }
+        ));
+        worker.declined.as_ref().unwrap().path.clone()
+    }
+
+    #[test]
+    fn both_install_and_retry_skip_a_stale_offer() {
+        for failed in [false, true] {
+            let old = desktop_release("v1.0.26", "1.0.19", "old");
+            let latest = desktop_release("v1.0.27", "1.0.20", "new");
+            let old_release = pick(
+                serde_json::from_value(serde_json::json!([old])).unwrap(),
+                Channel::Stable, &Version::parse("1.0.18").unwrap(), REPO, ASSET_SUFFIX,
+            ).unwrap();
+            let (mut worker, requests) = mock_updater(move |path| {
+                if path.ends_with("/releases") {
+                    (200, serde_json::json!([old, latest, {"tag_name": "v1.0.28", "assets": []}]).to_string())
+                } else {
+                    assert!(path.ends_with(&format!("/v1.0.27/Airhandup_1.0.20_{ASSET_SUFFIX}")));
+                    (200, "new".into())
                 }
-            ));
-            w.declined.as_ref().unwrap().path.clone()
-        };
-        worker.set(UpdateState::Available {
-            release: release.clone(),
+            });
+            worker.set(if failed {
+                UpdateState::Failed { release: Some(old_release), problem: UpdateProblem::Corrupted }
+            } else {
+                UpdateState::Available { release: old_release }
+            });
+            let path = simulated_install(&mut worker);
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+            assert_eq!(requests.try_iter().count(), 2);
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn replacement_during_download_is_rechecked_once_and_must_verify() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for (replacement, valid, expected) in [(true, true, 4), (true, false, 4), (false, false, 3)] {
+            let checks = AtomicUsize::new(0);
+            let (mut worker, requests) = mock_updater(move |path| {
+                if path.ends_with("/releases") {
+                    let updated = checks.fetch_add(1, Ordering::Relaxed) > 0 && replacement;
+                    let release = desktop_release("v1.0.26", "1.0.19", if updated { "new" } else { "old" });
+                    (200, serde_json::json!([release]).to_string())
+                } else {
+                    (200, if valid { "new".into() } else { "bad".into() })
+                }
+            });
+            worker.install(Channel::Stable, None, false);
+            assert_eq!(requests.try_iter().count(), expected);
+            if valid {
+                let path = worker.declined.unwrap().path;
+                assert_eq!(std::fs::read(&path).unwrap(), b"new");
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            } else {
+                assert!(worker.declined.is_none());
+                assert!(matches!(worker.hub.borrow().update.state, UpdateState::Failed {
+                    problem: UpdateProblem::Corrupted, release: Some(_)
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn stale_install_stops_on_source_change_withdrawal_or_check_failure() {
+        for status in [200, 503] {
+            let (mut worker, requests) = mock_updater(move |path| {
+                assert!(path.ends_with("/releases"));
+                (status, "[]".into())
+            });
+            let release = pick(
+                vec![release("v1.0.19", false, true)],
+                Channel::Stable, &worker.current, REPO, SUFFIX,
+            ).unwrap();
+            worker.set(UpdateState::Available { release });
+            worker.install(Channel::Prerelease, None, false);
+            assert!(requests.try_recv().is_err());
+            worker.install(Channel::Stable, None, false);
+            assert_eq!(requests.try_iter().count(), 1);
+            let state = &worker.hub.borrow().update.state;
+            if status == 200 {
+                assert_eq!(state, &UpdateState::UpToDate);
+            } else {
+                assert!(matches!(state, UpdateState::Failed {
+                    problem: UpdateProblem::Network { .. }, release: None
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn retry_after_declining_install() {
+        use sha2::{Digest, Sha256};
+        use std::sync::{Arc, Mutex};
+
+        // 即使文件名和大小都没变，也要重新确认 SHA256SUMS.txt。
+        let content = Arc::new(Mutex::new("abc"));
+        let server = content.clone();
+        let (mut worker, requests) = mock_updater(move |path| {
+            let data = *server.lock().unwrap();
+            let mut release = desktop_release("v1.0.26", "1.0.19", data);
+            let file = &mut release["assets"][0];
+            file.as_object_mut().unwrap().remove("digest");
+            let name = file["name"].as_str().unwrap();
+            if path.ends_with("/releases") {
+                (200, serde_json::json!([release]).to_string())
+            } else if path.ends_with("SHA256SUMS.txt") {
+                (200, format!("{:x}  {name}", Sha256::digest(data.as_bytes())))
+            } else {
+                assert!(path.ends_with(name));
+                (200, data.to_owned())
+            }
         });
-        let first = attempt(&mut worker, 2);
-        assert_eq!(attempt(&mut worker, 0), first);
+        let attempt = |worker: &mut Worker, expected_requests| {
+            let path = simulated_install(worker);
+            assert_eq!(requests.try_iter().count(), expected_requests);
+            path
+        };
+        let first = attempt(&mut worker, 3);
+        assert_eq!(attempt(&mut worker, 2), first);
 
         // 换成同样大小的文件也要发现；文件不在了也重新下载。
         std::fs::write(&first, b"xyz").unwrap();
-        let second = attempt(&mut worker, 2);
+        let second = attempt(&mut worker, 3);
         assert!(!first.parent().unwrap().exists());
         std::fs::remove_file(&second).unwrap();
-        let third = attempt(&mut worker, 2);
+        let third = attempt(&mut worker, 3);
         assert!(!second.parent().unwrap().exists());
 
-        // 重新检查找到了另一个安装包，不能用上一次的。
-        release.asset.url = "https://example.invalid/new".into();
-        release.asset.sha256 = Some(Sha256::digest(b"abc").into());
-        worker.set(UpdateState::Available { release });
-        let new = attempt(&mut worker, 1);
+        *content.lock().unwrap() = "def";
+        let new = attempt(&mut worker, 3);
         assert!(!third.parent().unwrap().exists());
-        assert_eq!(attempt(&mut worker, 0), new);
+        assert_eq!(std::fs::read(&new).unwrap(), b"def");
+        assert_eq!(attempt(&mut worker, 2), new);
 
-        // 其它安装错误不保留重试用的文件。
         worker.target = Target::Manual;
-        worker.install();
+        worker.install(Channel::Stable, None, false);
         assert!(worker.declined.is_none());
         std::fs::remove_dir_all(new.parent().unwrap()).unwrap();
+    }
+
+    /// 用当前仓库的真实发布验证从旧客户端升级的全流程，不执行安装包。
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "downloads the latest Windows installer from GitHub"]
+    fn live_windows_upgrade_from_1_0_18() {
+        let mut worker = Worker {
+            hub: crate::status::new_hub(),
+            repo: super::REPO.unwrap(),
+            current: Version::parse("1.0.18").unwrap(),
+            key: manifest::PUBLIC_KEY,
+            target: Target::Decline,
+            restart: Box::new(|| unreachable!()),
+            agent: install::agent(),
+            declined: None,
+        };
+        let path = simulated_install(&mut worker);
+        let status = worker.hub.borrow();
+        let release = status.update.state.release().unwrap();
+        assert!(Version::parse(&release.version).unwrap() >= Version::parse("1.0.20").unwrap());
+        println!("verified {}", release.asset.name);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// 真的问 GitHub、下载一个安装包并校验（要联网）：`cargo test --lib update::tests::live -- --ignored --nocapture`
@@ -1220,7 +1393,7 @@ mod tests {
         let list = install::releases(&agent, REPO, Channel::Prerelease, "").unwrap();
         let r = pick(list, Channel::Prerelease, &old, REPO, ASSET_SUFFIX).unwrap();
         let mut last = 0;
-        let file = install::download(&agent, &r.asset, |got, total| {
+        let file = install::download(&agent, &r.asset, None, |got, total| {
             assert!(got >= last && got <= total);
             last = got;
         })
@@ -1229,12 +1402,12 @@ mod tests {
         // 没有 digest 时按 SHA256SUMS.txt 校验
         let mut by_sums = r.asset.clone();
         by_sums.sha256 = None;
-        let again = install::download(&agent, &by_sums, |_, _| {}).unwrap();
+        let again = install::download(&agent, &by_sums, None, |_, _| {}).unwrap();
         // 校验值对不上：不要
         let mut wrong = r.asset.clone();
         wrong.sha256 = Some([0; 32]);
         assert_eq!(
-            install::download(&agent, &wrong, |_, _| {}),
+            install::download(&agent, &wrong, None, |_, _| {}),
             Err(UpdateProblem::Corrupted)
         );
         for f in [file, again] {

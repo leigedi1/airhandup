@@ -135,7 +135,9 @@ export class ViewScroll {
       this.armed = true;
     }
     // 推得回去的只有鼠标指针：触摸、手写笔的位置就是手指、笔尖在的地方
-    if (this.warp && e.pointerType === "mouse") {
+    // IPC 移动的是主窗口指针。独立窗口和全屏工具栏改用连续滚动，不能把指针推回画面。
+    const canWarp = !host.closest(".immersive") && (!globalThis.document || host.ownerDocument === document);
+    if (canWarp && this.warp && e.pointerType === "mouse") {
       this.stop();
       return this.push(e, depth);
     }

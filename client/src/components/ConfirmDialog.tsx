@@ -8,10 +8,14 @@ import { useT } from "../lib/i18n";
 import { store, useStore, type Confirm } from "../lib/store";
 import { IconKey, IconLogOut, IconPower, IconRefresh, IconTrash } from "./Icons";
 
-const ICONS = { close: IconPower, newCode: IconRefresh, forgetPaired: IconKey, quit: IconLogOut, endTerminal: IconTrash };
+const ICONS = { disconnect: IconPower, close: IconPower, newCode: IconRefresh, forgetPaired: IconKey, quit: IconLogOut, endTerminal: IconTrash };
 
 function run(c: NonNullable<Confirm>) {
   switch (c.kind) {
+    case "disconnect":
+      store.setConfirm(null);
+      if (store.get().sessions.some(s => s.id === c.id)) closeTab(c.id);
+      return;
     case "close":
       return void closeWindow();
     case "quit":

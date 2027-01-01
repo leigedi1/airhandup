@@ -377,7 +377,8 @@ export function allowClose(): boolean {
   const st = store.get();
   const active = st.sessions.find((s) => s.id === st.view);
   if (active) {
-    closeTab(active.id);
+    if (active.state === "closed") closeTab(active.id);
+    else store.setConfirm({ kind: "disconnect", id: active.id });
     return false;
   }
   const n = activeSessions();

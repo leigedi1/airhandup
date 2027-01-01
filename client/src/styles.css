@@ -1946,7 +1946,13 @@ input:checked ~ .choice-check { visibility: visible; }
   align-items: center;
   gap: 16px;
 }
+.update-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
 .update-state {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3379,3 +3385,21 @@ body > .software-cursor {
   }
   .floating-bar, .progress > div { transition: none; }
 }
+
+.remote-close-dialog {
+  width: min(360px, 90vw);
+  padding: 22px;
+  border: 1px solid #8885;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text, CanvasText);
+  box-shadow: 0 14px 48px #0005;
+  font: 14px/1.55 system-ui;
+  white-space: normal;
+  text-align: left;
+  margin: auto;
+}
+.remote-close-dialog::backdrop { background: #0007; }
+.remote-close-dialog strong { font-size: 17px; }
+.remote-close-dialog p { margin: 10px 0 20px; }
+.remote-close-dialog > div { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }

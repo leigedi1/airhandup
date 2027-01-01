@@ -61,6 +61,7 @@ fn device_action(shared: &Shared, action: DeviceAction) -> DeviceActionStatus {
         | DeviceAction::ScheduleShutdown(_)
         | DeviceAction::CancelShutdown
         | DeviceAction::PrivacyOn
+        | DeviceAction::PrivacyChannel
         | DeviceAction::PrivacyStatus
         | DeviceAction::PrivacyOff => return DeviceActionStatus::Unavailable,
     };
@@ -288,7 +289,8 @@ impl Platform for Phone {
             // 手机不接控制端的麦克风：没有 Platform::mic，也不发 HostMsg::Mic，控制端不会显示麦克风
             Request::Mic(_) | Request::Camera(_) | Request::CameraFrame { .. } => {}
             // 手机被控端没有防窥模式和扩展屏：不发状态，控制端不会显示开关
-            Request::Privacy(_)
+            Request::PrivacyControl(_)
+            | Request::Privacy(_)
             | Request::Extend(_)
             | Request::OrientExtension(_)
             | Request::PositionExtension(_)

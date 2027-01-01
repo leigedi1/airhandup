@@ -181,6 +181,7 @@ pub enum Request {
     },
     /// 打开 / 关闭防窥模式（见 `airhand_proto::session` 的"防窥模式"）。不支持的平台什么也不做
     Privacy(bool),
+    PrivacyControl(Option<bool>),
     /// 打开 / 关闭本会话的无线扩展屏
     Extend(bool),
     /// 切换独立扩展屏方向（true 横屏，false 竖屏）
@@ -387,14 +388,14 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
 ///
 /// * `gate`：让不让这个控制端进来（拒绝时返回错误，还没有调用 `platform`）；
 /// * `video_queue` / `audio_queue`：画面、声音的发送队列有多长（见 [`HostStreams::open`]）；
-/// * `on_action`：仅在设备操作会话确认后调用一次，不创建普通会话的 `platform`；
+/// * `on_action`：仅在设备操作会话确认后调用，不创建普通会话的 `platform`；
 /// * `platform`：握手通过之后建起这个会话的平台部分（控制端还没确认：确认了才调用 [`Platform::confirmed`]）。
 pub async fn serve<P, F, A>(
     inc: Incoming,
     gate: &dyn Gate,
     video_queue: usize,
     audio_queue: usize,
-    on_action: impl FnOnce(&Admitted, DeviceAction) -> A,
+    mut on_action: impl FnMut(&Admitted, DeviceAction) -> A,
     platform: F,
 ) -> Result<()>
 where
@@ -422,6 +423,37 @@ where
     }
     let policy = gate.view_only();
     if let SessionMode::DeviceAction(action) = admitted.mode {
+        if action == DeviceAction::PrivacyChannel {
+            tokio::select! {
+                _ = kick.changed() => return io.close(session_id, Ok(())).await,
+                result = tokio::time::timeout(CONFIRM_TIMEOUT, io.incoming.confirmation()) => result??,
+            }
+            // 每条指令都要重新授权。限定消息种类、次数及空闲期，禁止其他操作。
+            for _ in 0..48 {
+                let command = tokio::select! {
+                    biased;
+                    _ = kick.changed() => break,
+                    result = tokio::time::timeout(std::time::Duration::from_secs(35), io.incoming.recv()) => result,
+                };
+                let Ok(Some(Request::PrivacyControl(value))) = command else { break };
+                if kick.has_changed().unwrap_or(true) || !gate.is_known(&admitted.key) {
+                    break;
+                }
+                let action = match value {
+                    Some(true) => DeviceAction::PrivacyOn,
+                    Some(false) => DeviceAction::PrivacyOff,
+                    None => DeviceAction::PrivacyStatus,
+                };
+                let reply = if *policy.borrow() {
+                    DeviceActionStatus::Unavailable
+                } else {
+                    on_action(&admitted, action).await
+                };
+                io.out.send(&HostMsg::DeviceAction(reply))?;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            return io.close(session_id, Ok(())).await;
+        }
         // IK 的第一条消息可被重放：必须先解开本次握手的确认，再检查本机是否已经断开或撤销配对。
         // 不启动采集、终端或输入处理，也不接收第二个操作。
         let reply = tokio::select! {
@@ -875,6 +907,11 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn privacy_channel_reuses_one_authenticated_session() {
+        tokio::time::timeout(std::time::Duration::from_secs(9), check_device_action(DeviceAction::PrivacyChannel)).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn device_action_runs_once_only_after_confirmation_and_never_starts_a_desktop() {
         for action in [
             DeviceAction::Shutdown,
@@ -953,6 +990,17 @@ mod tests {
             let mut link = establish(&client_router, &client, 1, initiator)
                 .await
                 .unwrap();
+            if expected == DeviceAction::PrivacyChannel {
+                for value in [None, Some(true), None, Some(false), Some(true), Some(false), None, Some(true)] {
+                    let frame = framing::encode_with_spare(&ControllerMsg::PrivacyControl(value), airhand_proto::handshake::SEAL_OVERHEAD);
+                    let sealed = crate::transport::seal(frame.into(), &mut link.control.1).unwrap();
+                    crate::transport::write_sealed(&mut link.control.0, sealed).await.unwrap();
+                    assert!(matches!(link.receiver.recv().await.unwrap(),
+                        FromHost::Control(HostMsg::DeviceAction(status)) if status == reply));
+                }
+                link.control.0.finish().unwrap();
+                return;
+            }
             assert!(matches!(
                 link.receiver.recv().await.unwrap(),
                 FromHost::Control(HostMsg::DeviceAction(status)) if status == reply
@@ -972,7 +1020,12 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(calls, [expected]);
+        if expected == DeviceAction::PrivacyChannel {
+            use DeviceAction::*;
+            assert_eq!(calls, [PrivacyStatus, PrivacyOn, PrivacyStatus, PrivacyOff, PrivacyOn, PrivacyOff, PrivacyStatus, PrivacyOn]);
+        } else {
+            assert_eq!(calls, [expected]);
+        }
     }
 
     #[tokio::test]

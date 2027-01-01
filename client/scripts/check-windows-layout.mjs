@@ -97,6 +97,7 @@ try {
   await checkDeviceActions(page);
   await checkActionAuthorization(page);
   await checkRemoteTabs(page, errors);
+  await checkUpdateRecovery(page, check);
   await page.setViewportSize({ width: 780, height: 540 });
   await page.evaluate(() => {
     const { store, setLang } = window.layout;
@@ -115,9 +116,64 @@ try {
     await check("large text / " + section);
   }
   assert.deepEqual(errors, []);
-  console.log("Windows layouts, device operations, timer authorization and remote tab lifecycle passed.");
+  console.log("Windows layouts, device operations, timer authorization, remote tab lifecycle and update recovery passed.");
 } finally {
   await browser.close();
+}
+
+async function checkUpdateRecovery(page, check) {
+  await page.setViewportSize({ width: 780, height: 540 });
+  await page.evaluate(() => {
+    const { store, api, setLang } = window.layout;
+    setLang("zh");
+    const actions = window.layout.updateCalls = [];
+    Object.assign(api.updates, {
+      check: async () => actions.push("check"),
+      install: async () => actions.push("install"),
+      openPage: async () => actions.push("notes"),
+    });
+    const update = {
+      enabled: true, canInstall: true, autoCheck: true, channel: "stable", proxy: null,
+      current: "1.0.18", state: "failed", problem: { kind: "corrupted" },
+      release: { version: "1.0.19", prerelease: false },
+    };
+    store.setUpdate(update);
+    store.openSettings("updates");
+  });
+  const actions = () => page.evaluate(() => window.layout.updateCalls);
+  await page.waitForFunction(() => window.layout.updateCalls.length > 0);
+  assert.deepEqual(await actions(), ["check"]);
+  await check("stale update / failed verification");
+  await page.locator(".update-links").getByText("检查更新").click();
+  await page.locator(".update-head").getByText("重试").click();
+  await page.evaluate(() => {
+    const { store } = window.layout;
+    const { release, ...u } = store.get().update;
+    store.setUpdate({ ...u, state: "available", release: { ...release, version: "1.0.20" } });
+  });
+  await page.locator(".update-state").filter({ hasText: "1.0.20" }).waitFor();
+  await page.locator(".update-links").getByText("检查更新").click();
+  await page.locator(".update-head .primary-btn").click();
+  assert.deepEqual(await actions(), ["check", "check", "install", "check", "install"]);
+  await page.evaluate(() => {
+    const { store } = window.layout;
+    store.setUpdate({ ...store.get().update, state: "downloading", total: 100, received: 1 });
+  });
+  await page.locator(".update-head .primary-btn").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".update-links").getByText("检查更新").count(), 0);
+  await page.evaluate(() => {
+    const { store } = window.layout;
+    store.setUpdate({ ...store.get().update, state: "available", autoCheck: false });
+    store.closeSettings();
+  });
+  await page.locator(".uu-sidebar-add").waitFor();
+  await page.evaluate(() => window.layout.store.openSettings("updates"));
+  await check("available / automatic checks disabled");
+  assert.deepEqual(await actions(), ["check", "check", "install", "check", "install"]);
+  await page.locator(".update-links").getByText("检查更新").click();
+  assert.deepEqual(await actions(), ["check", "check", "install", "check", "install", "check"]);
+  await page.evaluate(() => window.layout.store.closeSettings());
+  await page.locator(".uu-sidebar-add").waitFor();
 }
 
 async function checkDeviceActions(page) {
@@ -211,6 +267,10 @@ async function checkRemoteTabs(page, errors) {
   await page.evaluate(() => { void window.layout.open("999999"); });
   await child.locator(".remote-tab.pending").waitFor();
   await child.locator(".win-btn.close").click();
+  await child.locator(".remote-close-dialog .secondary-btn").click();
+  assert.equal((await tabs()).length, 4);
+  await child.locator(".win-btn.close").click();
+  await child.locator(".remote-close-dialog .danger-btn").click();
   await page.evaluate(() => window.layout.finish());
   assert.deepEqual(await tabs(), []);
   assert.deepEqual((await closing()).sort(), [123456, 123457, 123458, 123459, 123460, 123461, 999999]);

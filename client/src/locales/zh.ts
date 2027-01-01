@@ -301,12 +301,15 @@ export default {
   "update.invalidProxy": "请输入有效的 HTTPS 前缀，不能含账号、密码、查询参数或片段。",
   "update.problem.network": "无法访问更新源（{detail}）",
   "update.problem.manifest": "缺少更新清单或签名校验失败，已停止更新。请切换更新源或稍后重试",
-  "update.problem.corrupted": "下载的文件校验不对，没有安装",
+  "update.problem.corrupted": "安装包校验失败，未安装",
   "update.problem.declined": "没有得到允许（需要管理员权限）",
   "update.problem.noPermission": "没有权限替换 Airhandup，请用管理员账户更新，或者从发布页面手动下载",
   "update.problem.install": "安装失败（{detail}）",
 
   // 要用户确认的操作
+  "confirm.disconnect.title": "断开远程连接？",
+  "confirm.disconnect.body": "将关闭当前远程界面，其他连接不受影响。",
+  "confirm.disconnect.ok": "断开连接",
   "confirm.close.title": "关闭窗口？",
   "confirm.close.body": "将断开 {n} 个远程连接。Airhandup 会继续在托盘里运行，本机照样可以被远程控制。",
   "confirm.close.ok": "断开并关闭",
@@ -388,6 +391,7 @@ export default {
   // 我的设备
   "devices.title": "我的设备",
   "remote.add": "连接另一台设备",
+  "remote.closePrompt": "将断开这个窗口里的所有远程连接。",
   "remote.closeAll": "断开此窗口的所有连接并关闭窗口",
   "deviceOp.lockScreen": "锁屏",
   "deviceOp.shutdown": "关机",

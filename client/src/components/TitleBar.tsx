@@ -435,7 +435,7 @@ function SessionTitleBar({ active, sessions }: { active: Session; sessions: Sess
           </button>
         )}
       </div>
-      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons onClose={() => closeTab(active.id)} />}
+      {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
     </header>
   );
 }
@@ -741,7 +741,7 @@ function AccountButton() {
 
 // ───────────────────────── 窗口按钮 ─────────────────────────
 
-function WindowButtons({ onClose }: { onClose?: () => void }) {
+function WindowButtons() {
   const t = useT();
   const frame = api.frame!;
   const [maximized, setMaximized] = useState(false);
@@ -769,7 +769,7 @@ function WindowButtons({ onClose }: { onClose?: () => void }) {
       >
         {maximized ? <IconWinRestore /> : <IconWinMaximize />}
       </button>
-      <button type="button" className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => (onClose ? onClose() : void frame.close())}>
+      <button type="button" className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => void frame.close()}>
         <IconWinClose />
       </button>
     </div>

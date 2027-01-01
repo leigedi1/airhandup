@@ -250,8 +250,14 @@ impl Ctl {
                 resume,
                 action,
             } => {
-                return match rt().block_on(self.svc.device_action(&code, &host_key, resume, action))
-                {
+                let result = match action {
+                    DeviceAction::PrivacyStatus | DeviceAction::PrivacyOn | DeviceAction::PrivacyOff => {
+                        let value = (action != DeviceAction::PrivacyStatus).then_some(action == DeviceAction::PrivacyOn);
+                        rt().block_on(self.svc.privacy_action(&code, &host_key, resume, value))
+                    }
+                    _ => rt().block_on(self.svc.device_action(&code, &host_key, resume, action)),
+                };
+                return match result {
                     Ok(status) => json!({ "ok": status }).to_string(),
                     Err(p) => err(p),
                 };

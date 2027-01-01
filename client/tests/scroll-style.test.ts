@@ -45,6 +45,7 @@ function fakeHost() {
     scrollTop: 700,
     getBoundingClientRect: () => ({ left: 0, top: 40, width: 1010, height: 610 }),
     addEventListener(name: string, fn: (e: any) => void) { handlers.set(name, fn); },
+    closest: () => null,
     ownerDocument: {
       defaultView: {
         devicePixelRatio: 1,
@@ -232,4 +233,16 @@ test("画面在指针下面移动了：按给的位置重发，以后没给位�
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(batches, [[{ type: "mouseMove", x: 0.25, y: 0.5 }], [{ type: "mouseMove", x: 0.25, y: 0.5 }]]);
   input.dispose();
+});
+
+test("全屏靠近工具栏时不移动系统指针", () => {
+  const { host, fire } = fakeHost();
+  host.closest = () => host;
+  let calls = 0;
+  const scroll = new ViewScroll(() => "edge", () => {}, async () => { calls++; });
+  scroll.attach(host);
+  fire("pointermove", { clientX: 500, clientY: 340 });
+  fire("pointermove", { clientX: 500, clientY: 41 });
+  assert.equal(calls, 0);
+  scroll.detach();
 });

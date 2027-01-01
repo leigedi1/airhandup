@@ -160,6 +160,20 @@ class AccountTests(unittest.TestCase):
         check = dict(controllerKey=request["controllerKey"], hostKey=device["hostKey"],
                      minutes=30, accountId=str(uid))
 
+        privacy = "/api/privacy/"
+        def verify(action):
+            return self.send(self.request(privacy + "consume", dict(check, action=action), signed=False))["accepted"]
+
+        for action in ("privacyStatus", "privacyOn", "privacyOff"):
+            grant = dict(request, action=action)
+            self.send(self.request(privacy + "prepare", grant, phone, signed=False), 401)
+            self.assertEqual(self.send(self.request(privacy + "prepare", grant, phone))["hostKey"], device["hostKey"])
+            self.assertFalse(verify("privacyOff" if action != "privacyOff" else "privacyOn"))
+            self.send(self.request(consume, dict(check, minutes=-1), signed=False), 400)
+            self.assertTrue(verify(action))
+            self.assertFalse(verify(action))
+        self.send(self.request(privacy + "prepare", dict(request, action="shutdown"), phone), 400)
+
         def accepted(**changes):
             return self.send(self.request(consume, dict(check, **changes), signed=False))["accepted"]
 
