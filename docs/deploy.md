@@ -1,5 +1,7 @@
 # Deployment: relay server and web console
 
+> For Airhandup, start with the [source deployment guide](self-host.md). The prebuilt images below belong to upstream Airhand.
+
 [← Back to README](../README.md) · [简体中文](deploy.zh-CN.md)
 
 ## Relay server

@@ -1,0 +1,5 @@
+# Overlay for docker-compose.yml. Keep local builds separate from upstream registry tags.
+services:
+  airhand:
+    image: airhandup-relay:local
+    pull_policy: never

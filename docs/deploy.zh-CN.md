@@ -1,5 +1,7 @@
 # 部署：中转服务器与网页控制台
 
+> **Airhandup 自建服务**　部署本仓库的中转和账户服务，请先看[完整部署指南](self-host.zh-CN.md)。下文的预构建镜像来自上游 Airhand。
+
 [← 返回 README](../README.zh-CN.md) · [English](deploy.md)
 
 [Windows 与 localsendup 在线直传的升级、验证和回滚](localsendup.zh-CN.md)

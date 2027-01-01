@@ -1,113 +1,68 @@
-<p align="center">
-  <img src="assets/icon.svg" width="96" alt="Airhandup">
-</p>
+<p align="center"><img src="assets/icon.svg" width="84" alt="Airhandup"></p>
 
 <h1 align="center">Airhandup</h1>
 
-<p align="center">
-  <b>轻快、安全、低延迟的跨平台远程桌面</b><br>
-  QUIC 传输 · GPU 硬件编解码 · 最高 120 fps · 账户设备同步<br>
-  Windows · Android（手机 / 平板）· macOS · Linux · iOS · 浏览器
-</p>
+<p align="center">用手机或电脑访问远程桌面，支持自建中转和账户服务。</p>
 
 <p align="center">
-  <a href="https://github.com/leigedi1/airhandup/releases"><img src="https://img.shields.io/github/v/release/leigedi1/airhandup?style=flat-square&color=111827&label=release" alt="Release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-111827?style=flat-square" alt="Platform">
-  <img src="https://img.shields.io/badge/license-MIT-111827?style=flat-square" alt="License">
-  <a href="https://github.com/sqlpxc/airhand"><img src="https://img.shields.io/badge/based%20on-sqlpxc%2Fairhand-374151?style=flat-square" alt="Upstream"></a>
-</p>
-
-<p align="center">
-  <a href="https://air.wole110.me/"><b>立即下载</b></a> ·
-  <a href="https://github.com/leigedi1/airhandup/releases"><b>GitHub Releases</b></a> ·
-  <b>简体中文</b> ·
+  <a href="https://github.com/leigedi1/airhandup/releases"><b>下载安装包</b></a> ·
+  <a href="docs/self-host.zh-CN.md"><b>部署服务器</b></a> ·
+  <a href="docs/building.zh-CN.md">从源码构建</a> ·
   <a href="README.en.md">English</a>
 </p>
 
----
+## 开始使用
 
-**Airhandup** 是一款基于 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 深度定制优化的高性能、低延迟远程桌面软件。底层沿用 **QUIC + GPU 硬件编解码**（AV1 / HEVC / H.264，最高 120 fps）与 **端到端加密** 引擎，并在界面设计、账户同步、独占控制、移动端操控与日常使用体验上进行了全面升级。
+1. 在被控电脑安装 Windows 版，启动后确认设备在线。
+2. 在手机或另一台电脑打开 Airhandup。两端登录同一账户后，从设备列表选择电脑。不同账户首次连接时，输入对方的控制码，再用配对码确认。
+3. 选择「远程桌面」进行操作，或选择「仅观看」。临时协助结束后，在被控电脑上断开连接。
 
-> [!TIP]
-> 直接访问下载站 **[air.wole110.me](https://air.wole110.me/)** 即可自动识别你的 Windows 电脑、Android 手机或平板并获取最新安装包。
+| 平台 | 在 [Releases](https://github.com/leigedi1/airhandup/releases) 中选择 |
+| --- | --- |
+| Windows 10 / 11 x64 | 文件名以 `_windows-x64-setup.exe` 结尾的安装程序 |
+| Android 手机 / 平板 | 文件名以 `_android.apk` 结尾的安装包 |
 
----
+Windows 和 Android 分别更新。发布标签和客户端版本号可能不同。如果最新一条发布里只有一个平台，向下查找包含另一平台安装包的最近一次正式发布。
 
-## ✨ Airhandup 增强特性
+## 可以做什么
 
-| 模块 | 亮点说明 |
-| :--- | :--- |
-| **全新现代化 UI** | 桌面端与移动端全面重构：清晰展示账户下的在线/离线设备、实时同步对方桌面壁纸卡片，点击整张卡片即可直连；支持独立远程窗口与分类控制中心，设置中可随时切换新版 / 原版 UI。 |
-| **账户与云端设备同步** | 支持注册、登录与邮箱找回密码，登录态持久化保存；自动去重避免重装产生同名设备，默认隐藏设备自己（可在设置中开启）；**同一账户下的设备免配对码直连**。 |
-| **独占控制与一键接管** | 默认开启“同时仅允许一台设备控制”，避免多端误操作冲突；当同账户的另一台设备尝试连接已被控制的电脑时，支持弹窗一键**接管控制**。 |
-| **Android 手机 & 平板深度适配** | 手机端右侧加宽常驻快捷栏，平板端支持可拖拽吸边悬浮球；提供**屏幕触控 / 鼠标指针**双模式切换、可调节大小的悬浮鼠标四键（左键/右键拖动选中、持续滚轮、普通滚轮）；键盘上方快捷键栏支持横向滑动（含 `Del` 等常用键）、状态记忆折叠以及醒目的独立立体「快捷键」切换按钮。 |
-| **隐私安全与细节体验** | 顶部快捷隐私安全面板、**防窥状态记忆**、独立的系统鼠标/软件鼠标开关、多中转服务器添加与自由切换、内置服务器地址保护、Windows 支持**任意盘符安装**、内置 **GitHub Releases 在线更新**。 |
+- **多台设备**　同步设备名称、在线状态与桌面封面。在 Windows 上用标签页切换远程会话，或在主窗口内连接。
+- **手机操作电脑**　切换触控和鼠标模式，按习惯配置悬浮鼠标按钮与键盘快捷栏。常用应用可以从设备详情页启动。
+- **远程管理**　按被控端支持情况使用远程终端、防窥、定时关机和扩展屏。部分功能需要系统服务或虚拟显示驱动。
+- **连接与画质**　使用 QUIC 传输，支持 P2P 直连和中转。可用的 H.264、HEVC、AV1 编解码方式与设备硬件有关。
+- **文件传输**　支持远程剪贴板。另可在 Windows 上配合 [localsendup](docs/localsendup.zh-CN.md) 进行同账户文件直传，需单独安装兼容版本。
 
----
+## 自建服务器
 
-## ⚡ 核心引擎能力
+[完整部署指南](docs/self-host.zh-CN.md) 包含从源码构建中转、配置账户 API 和 HTTPS、设置客户端、验证、备份及回滚。只使用控制码和配对码连接时，可以只部署中转。
 
-- **GPU 硬件编解码**：支持 AV1 / HEVC / H.264，低延迟无 B 帧模式，按双方能力自动选择最优格式；静止画面几乎不占带宽。
-- **QUIC + BBR 低延迟传输**：每帧独立 QUIC 流，丢包不阻塞整条画面；控制指令、音频与画面分离排队，鼠标指针本地绘制。
-- **P2P 打洞直连**：支持 IPv4 / IPv6 双向打洞，直连延迟更低时自动绕过中转；直连断开时无缝回退中转。
-- **端到端加密**：画面、音频、键鼠与剪贴板均在两端加密传输，中转服务器无法查看内容。
-- **Windows 系统服务**：为所有用户安装时支持查看和控制锁屏、登录界面与 UAC 弹窗。
-- **更多实用功能**：无线扩展屏、防窥模式、远程终端、双向剪贴板（文字/图片/文件）、音频转发、虚拟 USB 键鼠/手柄/摄像头支持。
+| 服务 | 默认端口 | 用途 |
+| --- | --- | --- |
+| [中转服务](server/) | UDP 4433 | 设备连接、直连协商和远程桌面中转 |
+| [账户服务](account-server/) | 本机 TCP 8795，对外 HTTPS 443 | 注册登录、设备同步和同账户授权 |
+| [网页控制台](web/) | 按需配置 | 在浏览器中连接设备，见[网页部署说明](docs/deploy.zh-CN.md) |
 
----
+已有 Docker Compose 的 Linux 主机可在仓库根目录运行以下命令，用当前源码启动中转。
 
-## 📦 快速下载
-
-| 平台 | 推荐下载 | 说明 |
-| :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [air.wole110.me](https://air.wole110.me/) · [Releases](https://github.com/leigedi1/airhandup/releases) | `Airhandup_<ver>_windows-x64-setup.exe`，支持任意盘符安装 |
-| **Android 7+ (手机 / 平板)** | [air.wole110.me](https://air.wole110.me/) · [Releases](https://github.com/leigedi1/airhandup/releases) | `Airhandup_<ver>_android.apk`（`arm64-v8a`） |
-
----
-
-## 🛠️ 自建中转与源码构建
-
-### 1. 部署中转服务器（Docker）
-
-需要一台两端均可访问、开放 **UDP 4433** 的机器：
-
-```bash
-git clone https://github.com/leigedi1/airhandup.git
-cd airhandup
-docker compose up -d
-docker compose logs airhand | grep fingerprint   # 记录证书 SHA-256 指纹
+```sh
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml build airhand
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml up -d --no-build airhand
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml logs airhand | grep fingerprint
 ```
 
-> 证书与控制码数据库保存在 `data/` 目录，请妥善保留。
+请保存 `data/`，在两端核对同一份证书指纹。自建账户服务需要在构建客户端时指定 `AIRHAND_ACCOUNT_URL`。公开模板见 [客户端配置](.env.example) 和 [账户服务配置](deploy/account.env.example)。
 
-### 2. 构建桌面客户端（Windows）
+## 源码与文档
 
-```powershell
-cd client
-npm install
-$env:AIRHAND_SERVER    = "relay.example.com:4433"
-$env:AIRHAND_SERVER_FP = "<你的证书指纹>"
-npm run tauri build
-```
+| 位置 | 内容 |
+| --- | --- |
+| [client](client/) · [android](android/) | Tauri / React 桌面端与 Kotlin / Jetpack Compose 安卓端 |
+| [crates](crates/) · [server](server/) | Rust 协议、网络连接、移动核心和中转 |
+| [account-server](account-server/) · [deploy](deploy/) | Python 账户服务、SQLite 数据和部署模板 |
+| [ios](ios/) · [web](web/) | iOS 工程及浏览器控制台源码，发布支持以实际附件为准 |
 
-产物位于 `client/src-tauri/target/release/bundle/nsis/Airhandup_<version>_x64-setup.exe`。更多平台与参数说明见 [`docs/`](docs/)。
+[构建环境](docs/building.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [使用说明](docs/usage.zh-CN.md) · [Android](docs/android.zh-CN.md) · [安全设计](docs/security.zh-CN.md) · [已知限制](docs/limitations.zh-CN.md)
 
----
+提交问题前，请遮盖截图和日志里的控制码、配对码、邮箱、令牌及私人服务器地址。请勿上传 `.env`、数据库、私钥或签名文件。
 
-## 📁 目录结构
-
-| 目录 | 说明 |
-| :--- | :--- |
-| `crates/` | 通信协议（`airhand-proto`）、连接层（`airhand-link`）与移动端核心（`airhand-mobile`） |
-| `server/` | 中转服务器 |
-| `web/` | 网页控制台服务 |
-| `client/` | 桌面客户端（Tauri + Rust + React） |
-| `android/` | Android 客户端（Kotlin + Jetpack Compose） |
-| `ios/` | iOS / iPadOS 客户端（SwiftUI + UIKit） |
-
----
-
-## 🙏 致谢与许可
-
-- 本项目基于 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 进行定制与功能增强，感谢原作者及所有贡献者。
-- 遵循 [MIT License](LICENSE) 开源协议。
+Airhandup 基于 [sqlpxc/airhand](https://github.com/sqlpxc/airhand) 开发，感谢上游作者和贡献者。项目采用 [MIT 许可证](LICENSE)，第三方组件保留各自许可。

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -42,7 +44,7 @@ run {
 }
 
 // 自动更新从哪个 GitHub 仓库的 Releases 取新版本（owner/repo，见 core/Update.kt）。发布流程设成仓库自己；
-// 没有设置时不检查更新：发布的 APK 里编译进去的是发布者的中转服务器，自己部署服务器的不该被它替换
+// 自建服务请在构建时指定自己的更新仓库，避免更新覆盖自建配置。
 val updateRepo = setting("airhand.updateRepo", "AIRHAND_UPDATE_REPO")?.trim() ?: "leigedi1/airhandup"
 require(updateRepo.isEmpty() || Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(updateRepo)) {
     "AIRHAND_UPDATE_REPO must be a GitHub repository like sqlpxc/airhand, got $updateRepo"
@@ -65,7 +67,13 @@ android {
         version = release(36) { minorApiLevel = 1 }
     }
     ndkVersion = run {
-        val sdk = setting("sdk.dir", "ANDROID_HOME") ?: "D:/SOFT/appCache/programTools/androidSdk"
+        val sdk = setting("sdk.dir", "ANDROID_HOME")
+            ?: rootProject.file("local.properties").takeIf { it.isFile }?.let { props ->
+                props.inputStream().use { stream ->
+                    Properties().apply { load(stream) }.getProperty("sdk.dir")
+                }
+            }
+            ?: return@run "27.2.12479018"
         val ndkRoot = file("$sdk/ndk")
         when {
             file("$sdk/ndk/27.2.12479018").exists() -> "27.2.12479018"

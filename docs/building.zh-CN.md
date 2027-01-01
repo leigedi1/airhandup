@@ -39,9 +39,7 @@ Wayland 被控端走桌面门户时还需要 `sudo apt install pipewire gstreame
 
 ### 自动更新
 
-客户端从哪个 GitHub 仓库的 Releases 检查[更新](usage.zh-CN.md#自动更新)，由构建时的环境变量 `AIRHAND_UPDATE_REPO`（`owner/repo`）决定，桌面版、Android、iOS 都一样。发布流程（`.github/workflows/release.yml`）把它设成仓库自己，所以发布的客户端从 [sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases) 更新（在 fork 里运行就是 fork 自己的发布）。
-
-不设置时不检查更新，也没有更新的选项：发布的安装包里编译进去的是发布者的中转服务器，自己部署了服务器、自己构建的客户端如果从官方发布更新，就连到别人的服务器上去了。要给自己的构建发布更新，在 fork 里运行发布流程（推一个 tag）就行；客户端按 `Airhand_<版本>_<平台>` 的文件名找安装包（见 release.yml 开头）。格式不对时桌面版、Android 的构建直接报错（iOS 当作没有设置）。Android 的更新要一直用同一个密钥签名，否则系统装不上。
+桌面和 Android 在未指定 `AIRHAND_UPDATE_REPO` 时默认检查 [leigedi1/airhandup](https://github.com/leigedi1/airhandup/releases)。iOS 需要显式配置。自建服务请在构建前将该变量设为自己的 `owner/repo`，避免后续更新覆盖自建配置。Android 需沿用原签名密钥，按 `versionCode` 递增。客户端版本和仓库发布标签可能不同，参见[自建指南](self-host.zh-CN.md)。
 
 #### 给桌面和 Android 启用更新加速
 

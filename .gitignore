@@ -21,3 +21,29 @@ web/.env
 # （写成 /data/ 只匹配根目录这一个；android 里有个同名的 data 包，不能用不带斜杠开头的 data/）
 /data/
 /web/data/
+
+# Private deployment settings, runtime state, credentials and signing material
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+local.properties
+id_rsa
+id_ed25519
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.bak
+/backups/
+__pycache__/
+.venv/

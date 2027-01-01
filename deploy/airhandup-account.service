@@ -1,0 +1,21 @@
+[Unit]
+Description=Airhandup account API
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=airhandup-account
+StateDirectoryMode=0700
+WorkingDirectory=/opt/airhandup/account
+EnvironmentFile=/etc/airhandup/account.env
+ExecStart=/opt/airhandup/account/.venv/bin/python -B -u /opt/airhandup/account/server.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

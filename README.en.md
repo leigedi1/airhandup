@@ -1,96 +1,63 @@
-<p align="center">
-  <img src="assets/icon.svg" width="96" alt="Airhandup">
-</p>
+<p align="center"><img src="assets/icon.svg" width="84" alt="Airhandup"></p>
 
 <h1 align="center">Airhandup</h1>
 
-<p align="center">
-  <b>Fast, secure, low-latency cross-platform remote desktop</b><br>
-  QUIC transport · GPU hardware encoding & decoding · up to 120 fps · account device sync<br>
-  Windows · Android (phone & tablet) · macOS · Linux · iOS · browser
-</p>
+<p align="center">Access a remote desktop from a phone or computer. Host your own relay and account service.</p>
 
 <p align="center">
-  <a href="https://github.com/leigedi1/airhandup/releases"><img src="https://img.shields.io/github/v/release/leigedi1/airhandup?style=flat-square&color=111827&label=release" alt="Release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-111827?style=flat-square" alt="Platform">
-  <img src="https://img.shields.io/badge/license-MIT-111827?style=flat-square" alt="License">
-  <a href="https://github.com/sqlpxc/airhand"><img src="https://img.shields.io/badge/based%20on-sqlpxc%2Fairhand-374151?style=flat-square" alt="Upstream"></a>
+  <a href="https://github.com/leigedi1/airhandup/releases"><b>Downloads</b></a> ·
+  <a href="docs/self-host.md"><b>Self-hosting</b></a> ·
+  <a href="docs/building.md">Build from source</a> ·
+  <a href="README.md">简体中文</a>
 </p>
 
-<p align="center">
-  <a href="https://air.wole110.me/"><b>Download</b></a> ·
-  <a href="https://github.com/leigedi1/airhandup/releases"><b>GitHub Releases</b></a> ·
-  <a href="README.md">简体中文</a> ·
-  <b>English</b>
-</p>
+## Connect to a computer
 
----
+1. Install Airhandup on the Windows host and check that it appears online.
+2. Sign in on both devices with the same account and select the computer. When connecting across accounts for the first time, enter the host's control code and confirm with its pairing code.
+3. Choose remote desktop or view-only mode. Disconnect temporary sessions on the host when done.
 
-**Airhandup** is a high-performance, low-latency remote desktop customized from [sqlpxc/airhand](https://github.com/sqlpxc/airhand). Built on **QUIC + GPU hardware encoding/decoding** (AV1 / HEVC / H.264, up to 120 fps) with **end-to-end encryption**, it upgrades the desktop and mobile UI, account synchronization, single-controller takeover, and Android phone/tablet ergonomics.
+| Platform | File to look for in [Releases](https://github.com/leigedi1/airhandup/releases) |
+| --- | --- |
+| Windows 10 / 11 x64 | `_windows-x64-setup.exe` |
+| Android phones and tablets | `_android.apk` |
 
-> [!TIP]
-> Visit **[air.wole110.me](https://air.wole110.me/)** to automatically detect your Windows PC, Android phone, or tablet and grab the latest installer.
+Windows and Android ship independently. A release tag can differ from the version shown in the app. Look for the newest stable release containing your platform's file.
 
----
+## Features
 
-## ✨ What's Enhanced in Airhandup
+- Sync device names, online status and desktop previews. Switch between tabs in a separate remote window or connect in the main Windows window.
+- Use touch or mouse control on Android. Customize floating mouse buttons and keyboard shortcuts, or start a pinned app from the device page.
+- Access the terminal, privacy mode, scheduled shutdown and extended displays on supported hosts. Some features require a system service or display driver.
+- Connect over QUIC with P2P and relay support. Hardware codec availability varies by device.
+- Use the remote clipboard, or install a compatible [localsendup companion](docs/localsendup.zh-CN.md) for direct Windows file transfers.
 
-| Area | Highlights |
-| :--- | :--- |
-| **Modern Desktop & Mobile UI** | Redesigned device list with live online/offline status, synced remote desktop wallpaper cards (click anywhere on the card to connect), separate remote session windows, categorized control menus, and an option to toggle between the new and classic UI. |
-| **Account & Cloud Device Sync** | Sign up, sign in, and reset password via email with persistent login state; automatic deduplication across reinstalls; option to hide the current device (on by default); **no pairing code needed** between devices on the same account. |
-| **Exclusive Control & Takeover** | Enabled by default to prevent conflicting multi-device input. When another device on the same account connects to a busy host, it can prompt for one-click **takeover**. |
-| **Android Phone & Tablet Polish** | Widened right-side quick bar on phones, draggable edge-snapping floating button on tablets, **Touch / Mouse Pointer** dual mode, resizable 4-button mouse overlay (drag-to-select left/right, continuous scroll, wheel), and a scrollable keyboard shortcut bar (including `Del`) with persistent collapse state and a distinct elevated shortcut toggle. |
-| **Privacy & Everyday Polish** | Quick privacy/security popup, **remembered privacy screen state**, independent system/software cursor toggle, multi-relay switching, built-in relay redaction, **custom drive installation on Windows**, and built-in **GitHub Releases auto-update**. |
+## Run your own services
 
----
+The [deployment guide](docs/self-host.md) covers the relay, account API, HTTPS, client settings, verification and backups. For manual connections using control and pairing codes, start with the relay alone.
 
-## ⚡ Core Engine
+| Component | Endpoint | Purpose |
+| --- | --- | --- |
+| [Rust relay](server/) | UDP 4433 | Connections, peer discovery and relayed desktop traffic |
+| [Python account API](account-server/) | Loopback TCP 8795 behind HTTPS 443 | Accounts, device sync and same-account authorization |
+| [Web console](web/) | Optional | [Browser access](docs/deploy.md) |
 
-- **GPU Hardware Encoding & Decoding**: AV1 / HEVC / H.264 low-latency mode without B-frames; automatically picks the best format both ends support.
-- **QUIC + BBR**: One QUIC stream per frame so packet loss never stalls the stream; control, audio, and video are queued separately with local cursor rendering.
-- **Direct P2P Path**: Bidirectional IPv4 / IPv6 hole punching with automatic relay fallback.
-- **End-to-End Encryption**: Video, audio, input, and clipboard are encrypted between host and controller.
-- **Windows System Service**: View and control the lock screen, sign-in screen, and UAC prompts when installed for all users.
-- **Extras**: Wireless second display, privacy mode, remote terminal, two-way clipboard, audio forwarding, and virtual USB input/gamepads/camera support.
+From the repository root on a Linux host with Docker Compose, build and start the relay from this source tree.
 
----
-
-## 📦 Download
-
-| Platform | Links | Notes |
-| :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [air.wole110.me](https://air.wole110.me/) · [Releases](https://github.com/leigedi1/airhandup/releases) | `Airhandup_<ver>_windows-x64-setup.exe`, supports installing on any drive |
-| **Android 7+ (Phone / Tablet)** | [air.wole110.me](https://air.wole110.me/) · [Releases](https://github.com/leigedi1/airhandup/releases) | `Airhandup_<ver>_android.apk` (`arm64-v8a`) |
-
----
-
-## 🛠️ Self-Hosting & Building
-
-### 1. Relay Server (Docker)
-
-```bash
-git clone https://github.com/leigedi1/airhandup.git
-cd airhandup
-docker compose up -d
-docker compose logs airhand | grep fingerprint   # note the SHA-256 fingerprint
+```sh
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml build airhand
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml up -d --no-build airhand
+docker compose -f docker-compose.yml -f deploy/compose.source.yaml logs airhand | grep fingerprint
 ```
 
-### 2. Build Desktop Client (Windows)
+Keep `data/` and verify the certificate fingerprint on both clients. Set `AIRHAND_ACCOUNT_URL` when building clients for a private account service. See the [client template](.env.example) and [account template](deploy/account.env.example).
 
-```powershell
-cd client
-npm install
-$env:AIRHAND_SERVER    = "relay.example.com:4433"
-$env:AIRHAND_SERVER_FP = "<your-cert-fingerprint>"
-npm run tauri build
-```
+## Source and documentation
 
-Output: `client/src-tauri/target/release/bundle/nsis/Airhandup_<version>_x64-setup.exe`. See [`docs/`](docs/) for other platforms.
+[Desktop](client/) · [Android](android/) · [Rust libraries](crates/) · [iOS](ios/) · [Web](web/) · [Deployment templates](deploy/)
 
----
+[Build](docs/building.md) · [Architecture](docs/architecture.md) · [Usage](docs/usage.md) · [Android guide](docs/android.md) · [Security](docs/security.md) · [Limitations](docs/limitations.md)
 
-## 🙏 Credits & License
+Redact control and pairing codes, email addresses, tokens and private endpoints from reports. Keep local settings, databases, private keys and signing files out of Git.
 
-- Built on top of [sqlpxc/airhand](https://github.com/sqlpxc/airhand). Huge thanks to the original author and contributors.
-- Released under the [MIT License](LICENSE).
+Based on [sqlpxc/airhand](https://github.com/sqlpxc/airhand). Thanks to its authors and contributors. Released under the [MIT License](LICENSE). Third-party components retain their own licenses.
