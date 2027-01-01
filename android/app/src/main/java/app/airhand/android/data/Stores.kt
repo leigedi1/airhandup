@@ -551,6 +551,16 @@ class DeviceStore internal constructor(primary: String, text: String?, private v
         restore(d)
     }
 
+    /** Pin the identity from the completed quick-app session without changing the desktop resume token. */
+    @Synchronized
+    fun rememberQuickHost(id: String, key: String): Boolean {
+        val current = get(id) ?: return false
+        if (!key.matches(Regex("[0-9a-f]{64}"))) return false
+        if (current.hostKey != null) return current.hostKey == key
+        set(_flow.value.map { if (it.id == id) current.copy(hostKey = key) else it })
+        return true
+    }
+
     @Synchronized
     fun rename(id: String, alias: String?) {
         set(_flow.value.map { if (it.id == id) it.copy(alias = alias?.trim()?.ifEmpty { null }) else it })

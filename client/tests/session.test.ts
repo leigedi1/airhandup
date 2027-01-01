@@ -60,7 +60,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const calls: any[] = [];
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
-  const sandbox: any = { OS: "win", console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
+  const sandbox: any = { accountStore: {get: () => ({token: null})}, OS: "win", console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
     validVirtualLayout,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {

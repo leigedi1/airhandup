@@ -168,7 +168,7 @@ class TerminalSession(
                 val h = client.handle()
                 // 终端会话用不上画质和声音（对方不采集画面）
                 val cmd = Commands.connect(code, resume, SETTINGS, hostKey, pairing, terminal = true, route = app.settings.value.route)
-                val r = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }
+                val r = runCatching { client.connectWithAccess(h, cmd) { closed } }
                     .getOrElse { JSONObject().put("err", JSONObject().put("kind", "failed").put("detail", it.toString())) }
                 if (closed) {
                     r.optJSONObject("ok")?.let { Native.ctlCall(h, Commands.disconnect(it.getInt("sid")).toString()) }

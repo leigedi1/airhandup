@@ -49,11 +49,15 @@ internal fun refreshQuickIcons(saved: List<QuickApp>, loaded: List<QuickApp>): L
 internal class QuickProblem(message: String) : IOException(message)
 
 /** One authenticated request per session. Never replay a launch after a disconnect. */
-internal suspend fun quickRequest(device: SavedDevice, launch: String?): List<QuickApp> = withContext(Dispatchers.IO) {
+internal suspend fun quickRequest(
+    device: SavedDevice,
+    launch: String?,
+    verified: (String) -> Unit = {},
+): List<QuickApp> = withContext(Dispatchers.IO) {
     val app = AirhandApp.instance
     val client = app.controller
     val saved = app.devices.get(device.id)
-    if (client.address != device.server || device.hostKey.isNullOrBlank() || saved == null || saved.hostKey != device.hostKey) {
+    if (client.address != device.server || saved == null || saved.hostKey != device.hostKey) {
         throw QuickProblem("请先连接一次这台电脑")
     }
     fun fail(problem: Problem): Nothing {
@@ -71,7 +75,8 @@ internal suspend fun quickRequest(device: SavedDevice, launch: String?): List<Qu
         } ?: throw QuickProblem("未连接到服务器")
         val cmd = Commands.connect(device.code, saved.resume, Quality(30, 4000, 1080, true, Codec.H264),
             device.hostKey, terminal = true, route = app.settings.value.route)
-        val reply = JSONObject(Native.ctlCall(h, cmd.toString()))
+        val job = currentCoroutineContext()
+        val reply = client.connectWithAccess(h, cmd) { job.ensureActive(); client !== app.controller }
         val ok = reply.optJSONObject("ok") ?: fail(Problem.parse(reply.optJSONObject("err")))
         val sid = ok.getInt("sid")
         try {
@@ -109,6 +114,7 @@ internal suspend fun quickRequest(device: SavedDevice, launch: String?): List<Qu
                     }
                 }
             }
+            verified(ok.getString("hostKey"))
             apps.distinctBy { it.id }
         } finally {
             Native.ctlCall(h, Commands.disconnect(sid).toString())

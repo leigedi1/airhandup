@@ -454,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/account/password", "/api/account/email")
         files = path == "/api/localsendup"
         devices = path in ("/api/devices/sync", "/api/devices", "/api/timer/prepare", "/api/timer/consume")
-        status = path in ("/api/devices/presence", "/api/devices/heartbeat", "/api/privacy/prepare", "/api/privacy/consume")
+        status = path in ("/api/devices/presence", "/api/devices/heartbeat", "/api/privacy/prepare", "/api/privacy/consume", "/api/access/prepare", "/api/access/consume")
         if status or files or auth or devices or path == "/api/auth/send-code":
             limit = 120 if files or status else 30 if devices else 6 if path in ("/api/auth/register", "/api/auth/send-code") else 18
             if not _limits.allow((path, ip), limit):
@@ -623,9 +623,19 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _device_grant(self, path, body):
-        # Separate namespaces. A status grant cannot switch the screen or trigger a timer.
+        # Existing temporary permit table: timers >=0, privacy -1..-3, access <=-100.
+        # The route determines the namespace. Clients cannot submit a numeric access scope.
         privacy = path.startswith("/api/privacy/")
-        if privacy:
+        access = path.startswith("/api/access/")
+        if access:
+            # Distinct one-shot permits. Never accept an account ID supplied by a controller.
+            scopes = ("desktop", "viewOnly", "extension", "application", "terminal",
+                      "lockScreen", "powerMenu", "shutdown", "restart")
+            action = body.get("action")
+            if action not in scopes or type(body.get("takeover", False)) is not bool:
+                return self._json(400, {"error": "设备操作无效"})
+            minutes = -100 - scopes.index(action) - (20 if body.get("takeover") else 0)
+        elif privacy:
             action = body.get("action")
             if action not in ("privacyOn", "privacyOff", "privacyStatus"):
                 return self._json(400, {"error": "防窥操作无效"})
@@ -633,9 +643,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             minutes = body.get("minutes")
         key = body.get("controllerKey")
-        if (type(minutes) is not int or (not privacy and not 0 <= minutes <= 1440) or
+        if (type(minutes) is not int or (not (privacy or access) and not 0 <= minutes <= 1440) or
                 not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key)):
-            return self._json(400, {"error": "定时参数无效"})
+            return self._json(400, {"error": "设备操作参数无效"})
         now = int(time.time())
         if path.endswith("/prepare"):
             user = self._user()
@@ -649,15 +659,17 @@ class Handler(BaseHTTPRequestHandler):
                     JOIN sessions s ON s.token_hash=d.timer_session AND s.user_id=d.user_id
                     WHERE d.user_id=? AND d.server=? AND d.code=? AND s.expires_at>?
                     """, (user["id"], server, code, now)).fetchone()
-                if row:
+                if row and row["timer_key"]:
                     DB.execute("""DELETE FROM timer_requests WHERE user_id=? AND host_key=?
-                                  AND controller_key=? AND (minutes < 0)=?""",
-                               (user["id"], row["timer_key"], key, int(privacy)))
+                                  AND controller_key=? AND
+                                  ((? BETWEEN -3 AND -1 AND minutes BETWEEN -3 AND -1)
+                                  OR (? >= 0 AND minutes >= 0))""",
+                               (user["id"], row["timer_key"], key, minutes, minutes))
                     DB.execute("INSERT OR REPLACE INTO timer_requests VALUES(?,?,?,?,?,?,?,?,?)",
                                (user["id"], server, code, row["timer_key"], key, minutes,
                                 row["timer_session"], hash_token(self._bearer()), now + 30))
-            if not row:
-                return self._json(404, {"error": "未找到同账户电脑"})
+            if not row or not row["timer_key"]:
+                return self._json(404, {"error": "未找到同账户设备"})
             return self._json(200, {"hostKey": row["timer_key"]})
 
         # 仅核销现有授权。被控端提交本机账户和握手验证过的公钥，不返回设备信息。
@@ -734,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if path == "/api/localsendup":
             return self._file_presence(body)
-        if path in ("/api/timer/prepare", "/api/timer/consume", "/api/privacy/prepare", "/api/privacy/consume"):
+        if path in ("/api/timer/prepare", "/api/timer/consume", "/api/privacy/prepare", "/api/privacy/consume", "/api/access/prepare", "/api/access/consume"):
             return self._device_grant(path, body)
         if path in BIOMETRIC_PATHS:
             return self._biometric(path, body)

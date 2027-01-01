@@ -66,10 +66,10 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
         }
     }
     val saved = entries.orEmpty()
-    fun persist(chosen: List<QuickApp>) {
-        if (chosen == entries) return
+    fun persist(chosen: List<QuickApp>, hostKey: String? = device.hostKey) {
+        if (hostKey == null || chosen == entries) return
         entries = chosen
-        prefs.edit().putString(key, JSONArray().apply { chosen.forEach { put(it.json()) } }.toString()).apply()
+        prefs.edit().putString(device.id + "/" + hostKey, JSONArray().apply { chosen.forEach { put(it.json()) } }.toString()).apply()
     }
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<QuickApp?>(null) }
@@ -128,9 +128,11 @@ internal fun QuickLaunch(device: SavedDevice, busy: Boolean, enterDesktop: () ->
     }
     if (editing) {
         ModalBottomSheet(onDismissRequest = { editing = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            AppPicker(device, saved, close = { editing = false }, refreshSaved = ::persist) { chosen ->
-                persist(chosen)
-                status = null
+            AppPicker(device, saved, close = { editing = false }, refreshSaved = { persist(it) }) { chosen, hostKey ->
+                status = if (hostKey != null && app.devices.rememberQuickHost(device.id, hostKey)) {
+                    persist(chosen, hostKey)
+                    null
+                } else "设备信息已变化，请重新选择"
                 editing = false
             }
         }
@@ -143,8 +145,9 @@ private fun AppPicker(
     saved: List<QuickApp>,
     close: () -> Unit,
     refreshSaved: (List<QuickApp>) -> Unit,
-    save: (List<QuickApp>) -> Unit,
+    save: (List<QuickApp>, String?) -> Unit,
 ) {
+    var verifiedKey by remember { mutableStateOf(device.hostKey) }
     var loaded by remember { mutableStateOf(emptyList<QuickApp>()) }
     var selected by remember { mutableStateOf(saved.map { it.id }.toSet()) }
     var query by remember { mutableStateOf("") }
@@ -155,7 +158,9 @@ private fun AppPicker(
         loading = true
         problem = null
         try {
-            loaded = quickRequest(device, null)
+            var key: String? = null
+            loaded = quickRequest(device, null) { key = it }
+            verifiedKey = key
             refreshSaved(refreshQuickIcons(saved, loaded))
         } catch (e: CancellationException) {
             throw e
@@ -205,7 +210,7 @@ private fun AppPicker(
                 }
             }
         }
-        Button(onClick = { save(selected.mapNotNull { all[it] }) }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Button(onClick = { save(selected.mapNotNull { all[it] }, verifiedKey) }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text(if (selected.isEmpty()) "完成" else "完成（${selected.size}）")
         }
     }

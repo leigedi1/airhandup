@@ -73,9 +73,37 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     private val privacyAt = mutableMapOf<String, Long>()
     private val privacyCooldown = mutableMapOf<String, Long>()
 
+    // Use a fresh permit on every connection, including reconnects and quick app requests.
+    internal fun connectWithAccess(h: Long, cmd: JSONObject, cancelled: () -> Boolean): JSONObject {
+        fun failure(kind: String) = JSONObject().put("err", JSONObject().put("kind", kind))
+        val token = accounts.flow.value.token
+        if (cmd.isNull("pairing") && token.isNotEmpty()) {
+            val scope = when {
+                cmd.optBoolean("terminal") -> "terminal"
+                cmd.has("extension") -> "extension"
+                cmd.optBoolean("viewOnly") -> "viewOnly"
+                else -> "desktop"
+            }
+            val cloud = runCatching {
+                val key = JSONObject(Native.ctlCall(h, """{"cmd":"controllerPublicKey"}""")).getString("key")
+                accounts.prepareAccess(address, cmd.getString("code"), key, scope, cmd.has("takeoverAccount"))
+            }.getOrNull()
+            if (token != accounts.flow.value.token) return failure("pairingRequired")
+            if (cloud != null) {
+                if (!cmd.isNull("hostKey") && !cloud.equals(cmd.getString("hostKey"), true)) {
+                    return failure("hostKeyChanged")
+                }
+                cmd.put("hostKey", cloud)
+            }
+        }
+        if (cancelled() || h != handle) return failure("notConnected")
+        return JSONObject(Native.ctlCall(h, cmd.toString()))
+    }
+
     private suspend fun privacyCall(h: Long, device: SavedDevice, action: DeviceAction?): JSONObject? =
         privacyLock.withLock {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val token = accounts.flow.value.token
             val wire = action?.wire ?: "privacyStatus"
             val pinned = device.hostKey?.takeIf { it.isNotBlank() }
             val cloud = runCatching {
@@ -83,6 +111,7 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
                 accounts.preparePrivacy(device, key, wire)
             }.getOrNull()
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (token != accounts.flow.value.token) return@withLock null
             if (cloud != null && pinned != null && !cloud.equals(pinned, true)) {
                 return@withLock JSONObject("""{"err":{"kind":"hostKeyChanged"}}""")
             }
@@ -167,7 +196,6 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     ): Problem? {
         if (!device.server.equals(address, ignoreCase = true)) return Problem("notConnected")
         val isPrivacy = action == DeviceAction.PRIVACY_ON || action == DeviceAction.PRIVACY_OFF
-        if (!isPrivacy && !action.isShutdownTimer && device.hostKey.isNullOrBlank()) return Problem("pairingRequired")
         var feedback: DevicePrivacy? = null
         val h = synchronized(lock) {
             if (isPrivacy && android.os.SystemClock.elapsedRealtime() < (privacyCooldown[device.id] ?: 0L)) {
@@ -194,24 +222,26 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
                         else -> DeviceAction.problem(reply)
                     }
                 }
-                // 先取得本次定时授权，仍由原握手核对公钥。已配对设备在账户服务离线时也可用。
-                val target = if (action.isShutdownTimer) {
+                // 单次账户授权不能覆盖已保存的设备身份。
+                val target = run {
+                    val token = accounts.flow.value.token
                     val pinned = device.hostKey?.takeIf { it.isNotBlank() }
                     val cloud = runCatching {
                         val key = JSONObject(Native.ctlCall(h, """{"cmd":"controllerPublicKey"}""")).getString("key")
-                        account?.prepareShutdownTimer(device, key, minutes ?: 0)
+                        if (action.isShutdownTimer) account?.prepareShutdownTimer(device, key, minutes ?: 0)
+                        else accounts.prepareAccess(address, device.code, key, action.wire)
                     }.getOrNull()
                     ensureActive()
+                    if (token != accounts.flow.value.token) return@withContext Problem("notConnected")
                     if (pinned != null && cloud != null && !pinned.equals(cloud, ignoreCase = true)) {
                         return@withContext Problem("hostKeyChanged")
                     }
-                    val key = pinned ?: cloud ?: return@withContext Problem("timerAuthorization")
+                    val key = pinned ?: cloud ?: return@withContext Problem("pairingRequired")
                     device.copy(hostKey = key)
-                } else device
+                }
                 val cmd = Commands.deviceAction(target, action, minutes)
                 val reply = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }.getOrNull()
-                val problem = DeviceAction.problem(reply)
-                if (action.isShutdownTimer && problem?.kind == "pairingRequired") Problem("timerAuthorization") else problem
+                DeviceAction.problem(reply)
             }
         } finally {
             synchronized(lock) {

@@ -65,6 +65,8 @@ pub struct HostConfig {
     /// 当前登录的账户 ID（用于同账户接管校验）
     #[serde(default)]
     pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_url: String,
     /// 能接收多点触摸（Android 8+ 的连续手势）
     #[serde(default)]
     pub touch: bool,
@@ -152,6 +154,7 @@ pub(crate) struct Shared {
     controllers: Mutex<Vec<ControllerView>>,
     active_keys: Mutex<HashMap<u64, String>>,
     account_id: Mutex<Option<String>>,
+    account_url: String,
     view_only: watch::Sender<bool>,
     single_controller: std::sync::atomic::AtomicBool,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
@@ -251,9 +254,12 @@ impl Gate for Shared {
         self.pairing.begin()
     }
 
-    fn is_known(&self, _key: &PublicKey) -> bool {
-        // Account-based device management: auto-admit controllers without first-time pairing code.
-        true
+    fn is_known(&self, key: &PublicKey) -> bool {
+        self.pairing.is_known(key)
+    }
+
+    fn account_context(&self) -> Option<(String, String)> {
+        Some((self.account_url.clone(), self.account_id.lock().unwrap().clone()?))
     }
 
     fn try_admit(
@@ -281,7 +287,6 @@ impl Gate for Shared {
                 .as_deref()
                 .is_some_and(|h| !h.is_empty() && Some(h) == takeover_account)
         {
-            keys.retain(|_, k| k == &me);
             keys.insert(session_id, me);
             return Ok(true);
         }
@@ -324,6 +329,7 @@ impl Host {
             broadcast,
             controllers: Mutex::default(),
             active_keys: Mutex::default(),
+            account_url: cfg.account_url,
             account_id: Mutex::new(cfg.account_id.filter(|s| !s.trim().is_empty())),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
             single_controller: std::sync::atomic::AtomicBool::new(cfg.single_controller),
@@ -468,7 +474,7 @@ impl HostEvents for Shared {
     }
 
     async fn registered(&self, code: Reclaim, _changed: bool) {
-        self.event(json!({ "type": "registered", "code": code.code, "secret": hex(&code.secret) }));
+        self.event(json!({ "type": "registered", "hostKey": hex(self.identity.public()), "code": code.code, "secret": hex(&code.secret) }));
     }
 
     async fn released(&self) {

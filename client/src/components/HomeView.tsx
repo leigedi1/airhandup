@@ -3,7 +3,7 @@
 // Right card: selected device header (● 在线 + name + ⋮ menu), dark hero preview banner with "进入桌面 →",
 //             attached quick-action bar, and compact bottom strip for local host control code & autostart toggle.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { accountPresence, canTakeoverCode, useAccount } from "../lib/account";
+import { accountStore, accountPresence, canTakeoverCode, useAccount } from "../lib/account";
 import {
   fmtCode,
   forgetDevice,
@@ -76,9 +76,10 @@ export function HomeView() {
   const showSelfDevice = useStore((s) => s.showSelfDevice);
   const host = useStore((s) => s.host);
   const selfCode = host?.code?.replace(/\D/g, "") ?? "";
-  const devices = useMemo(() => allDevices.filter(
+  const user = useAccount((s) => s.user);
+  const devices = useMemo(() => !user ? [] : allDevices.filter(
     (d) => d.server === relay.server && (showSelfDevice || !selfCode || d.code.replace(/\D/g, "") !== selfCode),
-  ), [allDevices, relay.server, showSelfDevice, selfCode]);
+  ), [user, allDevices, relay.server, showSelfDevice, selfCode]);
   const savingServers = useStore((s) => s.savingServers);
   const sessions = useStore((s) => s.sessions);
   const preset = useStore((s) => s.draft.preset);
@@ -165,7 +166,7 @@ export function HomeView() {
     if (pane.current) pane.current.scrollTop = 0;
   }, [paneKey, relay.server]);
 
-  const user = useAccount((s) => s.user);
+
   const draftError = useStore((s) => s.draft.error);
   const draftCode = useStore((s) => s.draft.code);
   const draftMode = useStore((s) => s.draft.mode);
@@ -249,7 +250,7 @@ export function HomeView() {
           </button>
         </div>
 
-        {!collapsed && (devices.length > 4 || query) && (
+        {user && !collapsed && (devices.length > 4 || query) && (
           <div className="uu-sidebar-search">
             <IconSearch size={14} />
             <input
@@ -267,7 +268,7 @@ export function HomeView() {
           </div>
         )}
 
-        {removed?.server === relay.server && (
+        {user && removed?.server === relay.server && (
           <div className="uu-undo-bar" role="status">
             <span className="ellipsis">{t("devices.removed", { name: deviceTitle(removed) })}</span>
             <button
@@ -285,7 +286,14 @@ export function HomeView() {
           </div>
         )}
 
-        {!collapsed && (
+        {!user ? (
+          <div className="uu-sidebar-login">
+            <span>{t("devices.loginHint")}</span>
+            <button type="button" className="primary-btn" onClick={accountStore.openModal}>
+              {t("devices.login")}
+            </button>
+          </div>
+        ) : !collapsed && (
           <ul className="uu-device-list" role="list">
             {shownDevices.length > 0 ? (
               shownDevices.map((d) => {

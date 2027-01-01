@@ -59,6 +59,7 @@ class HostService : Service() {
 
     @Volatile
     private var handle = 0L
+    @Volatile private var publication: Pair<String, String>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -124,6 +125,7 @@ class HostService : Service() {
             .put("input", InputService.isEnabled(this))
             .put("viewOnly", s.hostViewOnly)
             .put("singleController", s.singleController)
+            .put("accountUrl", BuildConfig.DEFAULT_ACCOUNT_URL)
             .put("accountId", app.account.flow.value.user?.id?.toString() ?: JSONObject.NULL)
             .put("touch", Injector.touchSupported)
             .put("actions", JSONArray(Injector.supportedActions()))
@@ -180,11 +182,18 @@ class HostService : Service() {
             }
             "registered" -> {
                 val code = e.getInt("code")
+                publication = code.toString() to e.getString("hostKey")
                 app.hostCodes.save(HostCode(code, e.getString("secret")))
+                scope?.launch {
+                    runCatching {
+                        app.account.syncDevices(app.devices, app.settings.value.server, code.toString(), app.settings.deviceName())
+                    }
+                }
                 HostState.update { it.copy(code = code.toString()) }
                 updateNotification()
             }
             "released" -> {
+                publication = null
                 app.hostCodes.save(null)
                 HostState.update { it.copy(code = null) }
             }
@@ -433,6 +442,8 @@ class HostService : Service() {
             val h = instance?.handle ?: return
             if (h != 0L) Native.hostCall(h, JSONObject().put("op", "singleController").put("on", on).toString())
         }
+
+        fun publicKey(code: String): String? = instance?.publication?.takeIf { it.first == code }?.second
 
         fun setAccountId(id: String?) {
             val h = instance?.handle ?: return

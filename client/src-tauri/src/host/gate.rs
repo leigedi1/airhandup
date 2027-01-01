@@ -103,7 +103,7 @@ impl DesktopGate {
         super::virtual_display::clear_persistent_privacy();
     }
 
-    // 立即关机、重启仍要求本机配对。定时操作另可使用同账户的单次授权。
+    // 本地配对与单次账户授权分开保存。
     pub(super) fn locally_paired(&self, key: &PublicKey) -> bool {
         self.pairing.is_known(key)
     }
@@ -187,8 +187,15 @@ impl Gate for DesktopGate {
         self.pairing.begin()
     }
 
-    fn is_known(&self, _key: &PublicKey) -> bool {
-        // Account-based device management: auto-admit controllers without first-time pairing code.
+    fn is_known(&self, key: &PublicKey) -> bool {
+        self.locally_paired(key)
+    }
+
+    fn account_context(&self) -> Option<(String, String)> {
+        Some((env!("AIRHAND_ACCOUNT_URL").to_owned(), super::host_account_id()?))
+    }
+
+    fn verifies_device_actions(&self) -> bool {
         true
     }
 
@@ -212,7 +219,6 @@ impl Gate for DesktopGate {
         if takeover_account.is_some()
             && host_acc.as_deref().is_some_and(|h| !h.is_empty() && Some(h) == takeover_account)
         {
-            keys.retain(|_, k| k == key);
             keys.insert(session_id, *key);
             return Ok(true);
         }
@@ -308,9 +314,11 @@ mod tests {
         let gate = DesktopGate::load(hub.clone());
         let key = *Identity::generate().public();
         assert!(!gate.locally_paired(&key));
+        assert!(!gate.is_known(&key));
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
         assert!(gate.locally_paired(&key));
         assert!(gate.pairing.is_known(&key));
+        assert!(gate.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 1);
         gate.reset();
         assert!(!gate.locally_paired(&key));

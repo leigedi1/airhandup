@@ -110,7 +110,6 @@ enum class DeviceAction(val wire: String) {
     PRIVACY_ON("privacyOn"), PRIVACY_OFF("privacyOff");
 
     val isShutdownTimer get() = this == SCHEDULE_SHUTDOWN || this == CANCEL_SHUTDOWN
-    val requiresPowerPairing get() = this == SHUTDOWN || this == RESTART
 
     internal fun payload(minutes: Int?): Any {
         if (this == SCHEDULE_SHUTDOWN) {

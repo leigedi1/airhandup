@@ -746,6 +746,11 @@ pub trait PairingAttempt: Send {
 /// 没配对过的控制端都要输入配对码：没有"知道控制码就能连"（服务器知道所有控制码，那样它自己就能连上来），
 /// 也没有"请本机用户同意"
 pub trait Gate: Send + Sync + 'static {
+    /// Local state only. The peer cannot select the account service or the host account.
+    fn account_context(&self) -> Option<(String, String)> { None }
+    /// Desktop verifies each individual action after encrypted confirmation (including
+    /// every message on a reusable privacy channel). Never applies to interactive sessions.
+    fn verifies_device_actions(&self) -> bool { false }
     fn identity(&self) -> Identity;
     /// 原子地占一个配对名额；None 表示现在不接受配对（暂停了、预算已用完）。
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
@@ -782,6 +787,48 @@ pub trait Gate: Send + Sync + 'static {
     }
 }
 
+#[cfg(feature = "account")]
+pub fn consume_access(base: &str, account: &str, host: &PublicKey, controller: &PublicKey,
+                      action: &str, takeover: bool) -> bool {
+    if !base.starts_with("https://") || account.is_empty() { return false; }
+    let payload = serde_json::json!({
+        "hostKey": hex(host), "controllerKey": hex(controller), "accountId": account,
+        "action": action, "takeover": takeover,
+    });
+    let agent = ureq::Agent::config_builder().https_only(true).max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(4))).build().new_agent();
+    let Ok(mut reply) = agent.post(format!("{}/api/access/consume", base.trim_end_matches('/')))
+        .header("Content-Type", "application/json").send(payload.to_string().as_bytes())
+        else { return false };
+    reply.status() == 200 && reply.body_mut().with_config().limit(1024).read_to_string().ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .is_some_and(|v| v["accepted"] == true)
+}
+
+#[cfg(feature = "account")]
+async fn account_access(gate: &dyn Gate, peer: PublicKey, mode: SessionMode, takeover: bool) -> Option<String> {
+    use airhand_proto::handshake::DeviceAction;
+    let (base, account) = gate.account_context()?;
+    let host = *gate.identity().public();
+    let scope = match mode {
+        SessionMode::Desktop => "desktop",
+        SessionMode::ViewOnly => "viewOnly",
+        SessionMode::Application => "application",
+        SessionMode::Extension(_) => "extension",
+        SessionMode::Terminal => "terminal",
+        SessionMode::DeviceAction(DeviceAction::LockScreen) => "lockScreen",
+        SessionMode::DeviceAction(DeviceAction::PowerMenu) => "powerMenu",
+        _ => return None,
+    };
+    let snapshot = account.clone();
+    let ok = tokio::task::spawn_blocking(move || consume_access(&base, &snapshot, &host, &peer, scope, takeover))
+        .await.ok()?;
+    (ok && gate.account_context()?.1 == account).then_some(account)
+}
+
+#[cfg(not(feature = "account"))]
+async fn account_access(_: &dyn Gate, _: PublicKey, _: SessionMode, _: bool) -> Option<String> { None }
+
 /// 被控端为什么让这个控制端进来
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
@@ -789,6 +836,8 @@ pub enum Admission {
     Paired,
     /// 配对过的
     Known,
+    Account,
+    PendingAction,
 }
 
 /// 被控端握手的结果。控制端还没确认（见 `airhand_proto::handshake` 的"确认"）：`opener` 解开的第一帧必须是
@@ -931,12 +980,25 @@ where
 
     // 先校验版本，只有同一会话格式才可能被接纳。
     let compatible = intro.version == SESSION_VERSION;
+    let known = p.gate.is_known(&secured.peer);
+    let action = matches!(intro.mode, SessionMode::DeviceAction(_));
+    let deferred = action && p.gate.verifies_device_actions();
+    // The incoming account string is only an intent. Replace it with the verified local ID.
+    let takeover = intro.takeover_account.take().is_some() && !action;
+    let grant = if compatible && pattern == Pattern::Known && !deferred && (!known || takeover) {
+        account_access(p.gate, secured.peer, intro.mode, takeover).await
+    } else { None };
     let admission = if !compatible {
         None
     } else if pattern == Pattern::Pairing {
         Some(Admission::Paired)
-    } else if p.gate.is_known(&secured.peer) {
+    } else if grant.is_some() {
+        if takeover { intro.takeover_account = grant; }
+        Some(Admission::Account)
+    } else if known && p.gate.is_known(&secured.peer) {
         Some(Admission::Known)
+    } else if deferred && pattern == Pattern::Known {
+        Some(Admission::PendingAction)
     } else {
         None
     };
@@ -1266,6 +1328,23 @@ mod tests {
         let (c, h) = run_with(&gate, &me, None, None, intro.clone()).await;
         assert!(c.is_ok());
         assert_eq!(h.unwrap().intro, intro);
+    }
+
+    #[tokio::test]
+    async fn an_account_number_never_proves_membership_or_grants_takeover() {
+        let gate = TestGate::new(Some("123456"));
+        let me = Identity::generate();
+        let host = Some(*gate.me.public());
+        let intro = || ControllerIntro { takeover_account: Some("42".into()), ..test_intro() };
+        let (c, h) = run_with(&gate, &me, host, None, intro()).await;
+        assert_eq!(problem(c), Problem::PairingRequired);
+        assert!(h.is_err());
+        gate.known.lock().unwrap().insert(*me.public());
+        let (c, h) = run_with(&gate, &me, host, None, intro()).await;
+        c.unwrap();
+        let h = h.unwrap();
+        assert_eq!(h.admission, Admission::Known);
+        assert!(h.intro.takeover_account.is_none() && !h.kick_others);
     }
 
     #[tokio::test]

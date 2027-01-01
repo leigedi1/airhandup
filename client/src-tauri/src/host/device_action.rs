@@ -78,6 +78,15 @@ fn consume_device_request(
     if cfg!(test) || !base.starts_with("https://") {
         return false;
     }
+    let scope = match action {
+        DeviceAction::LockScreen => Some("lockScreen"),
+        DeviceAction::Shutdown => Some("shutdown"),
+        DeviceAction::Restart => Some("restart"),
+        _ => None,
+    };
+    if let Some(scope) = scope {
+        return airhand_link::secure::consume_access(base, account, host, controller, scope, false);
+    }
     let mut payload = serde_json::json!({
         "accountId": account,
         "hostKey": hex(host),
@@ -131,16 +140,7 @@ async fn run_with_account(
     consume: impl FnOnce(&str, &PublicKey, &PublicKey, DeviceAction) -> bool + Send + 'static,
 ) -> DeviceActionStatus {
     let mut account_grant = None;
-    if !matches!(
-        action,
-        DeviceAction::LockScreen
-    ) && !gate.locally_paired(&key)
-    {
-        if timer_minutes(action).is_none() && !matches!(action,
-            DeviceAction::PrivacyOn | DeviceAction::PrivacyOff | DeviceAction::PrivacyStatus
-        ) {
-            return DeviceActionStatus::PairingRequired;
-        };
+    if !gate.locally_paired(&key) {
         let login = account_id.subscribe();
         let Some(account) = login.borrow().clone().filter(|id| !id.is_empty()) else {
             return DeviceActionStatus::PairingRequired;
@@ -317,9 +317,14 @@ mod tests {
                 DeviceActionStatus::PairingRequired);
             assert!(!gate.locally_paired(&key));
         }
-        for action in [DeviceAction::Shutdown, DeviceAction::Restart] {
-            let status = run_with_account(gate.clone(), key, action, &login, |_, _, _, _| true).await;
+        for action in [DeviceAction::Shutdown, DeviceAction::Restart, DeviceAction::LockScreen] {
+            let status = run_with_account(gate.clone(), key, action, &login, |_, _, _, _| false).await;
             assert_eq!(status, DeviceActionStatus::PairingRequired);
+            // The test build never runs a system power command.
+            let allowed = run_with_account(gate.clone(), key, action, &login,
+                move |id, host, peer, op| id == "42" && *host == host_key && *peer == key && op == action).await;
+            assert!(matches!(allowed, DeviceActionStatus::Failed | DeviceActionStatus::Unavailable));
+            assert!(!gate.is_known(&key));
         }
         let other = login.clone();
         let status = run_with_account(gate, key, schedule, &login, move |_, _, _, _| {

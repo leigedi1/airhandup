@@ -233,7 +233,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = (await res.json()) as T & { error?: string };
   if (token && token !== state.token) throw new AccountError("登录状态已改变", 0);
   if (token && res.status === 401) {
-    if (path === "/api/localsendup" || path === "/api/devices/presence") {
+    if (path === "/api/localsendup" || path === "/api/devices/presence" || path.endsWith("/prepare")) {
       // A rejected presence request alone must not sign out the desktop.
       // Only a rejection from the account API invalidates the saved session.
       await request("/api/auth/me", { signal: AbortSignal.timeout(5000) }).catch(() => {});
@@ -387,6 +387,29 @@ export async function bindEmail(email: string, code: string, password: string): 
   emit({ user: data.user });
   persistAuth();
   return data.user;
+}
+
+/** A permit is valid for a single handshake or command. It never becomes a local pairing. */
+export async function prepareAccess(server: string, code: string, controllerKey: string, action: string,
+                                    takeover = false) {
+  if (!state.user || !state.token || !/^[0-9a-f]{64}$/i.test(controllerKey)) return null;
+  const route = action === "privacyOn" || action === "privacyOff" ? "privacy" : "access";
+  const data = await request<{ hostKey?: string }>(`/api/${route}/prepare`, {
+    method: "POST", body: JSON.stringify({ server, code, controllerKey, action, takeover }),
+    signal: AbortSignal.timeout(4000),
+  });
+  return data.hostKey && /^[0-9a-f]{64}$/i.test(data.hostKey) ? data.hostKey : null;
+}
+
+export async function connectionKey(link: { controllerPublicKey(): Promise<string> },
+    server: string, code: string, pinned: string | null, action: string, takeover = false) {
+  const token = state.token;
+  if (!token || !state.user) return pinned;
+  const cloud = await link.controllerPublicKey()
+    .then(key => prepareAccess(server, code, key, action, takeover)).catch(() => null);
+  if (token !== state.token) throw { kind: "pairingRequired" };
+  if (cloud && pinned && pinned.toLowerCase() !== cloud.toLowerCase()) throw { kind: "hostKeyChanged" };
+  return pinned || cloud;
 }
 
 /** Same-account authorization only covers this timer. Never save the response as a pairing. */

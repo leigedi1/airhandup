@@ -96,6 +96,21 @@ try {
 
   await checkDeviceActions(page);
   await checkActionAuthorization(page);
+  await page.evaluate(() => {
+    const a = window.layout.accountStore;
+    window.layout.savedUser = a.get().user;
+    a.get().user = null;
+    a.closeModal();
+  });
+  await page.getByText("暂无历史设备，登录后查看").waitFor();
+  assert.equal(await page.locator(".uu-device-row").count(), 0);
+  await page.locator(".uu-sidebar-login button").click();
+  assert.equal(await page.evaluate(() => window.layout.accountStore.get().modalOpen), true);
+  await page.evaluate(() => {
+    const a = window.layout.accountStore;
+    a.get().user = window.layout.savedUser;
+    a.closeModal();
+  });
   await checkRemoteTabs(page, errors);
   await checkUpdateRecovery(page, check);
   await page.setViewportSize({ width: 780, height: 540 });
@@ -207,6 +222,24 @@ async function checkDeviceActions(page) {
   assert.deepEqual(await actions(), ["shutdown", "restart", "lockScreen", "privacyOn",
     { scheduleShutdown: 25 }, "cancelShutdown"]);
   assert.equal(await page.evaluate(() => window.layout.store.get().sessions.length), 0);
+  await page.evaluate(() => {
+    const {api} = window.layout;
+    window.layout.originalAction = api.deviceAction;
+    api.deviceAction = async () => "pairingRequired";
+  });
+  await choose("关机");
+  await dialog.locator(".primary-btn").click();
+  await dialog.getByText("去配对").click();
+  await page.locator("#connect-pairing").waitFor();
+  assert.equal(await page.locator("#connect-code").inputValue().then(v => v.replace(/\D/g, "")), "123456");
+  assert.equal(await page.evaluate(() => window.layout.store.get().draft.mode), "viewOnly");
+  await page.evaluate(() => {
+    const {api, originalAction, store} = window.layout;
+    api.deviceAction = originalAction;
+    store.patchDraft({error:null, mode:"desktop", pairing:""});
+  });
+  await page.locator(".uu-device-row-main").first().click();
+  assert.equal((await actions()).length, 6, "pairing must never replay a shutdown");
 }
 
 async function checkRemoteTabs(page, errors) {
@@ -325,16 +358,36 @@ async function checkActionAuthorization(page) {
       api.deviceAction = async (...args) => { calls.push(args); return "accepted"; };
       api.controllerPublicKey = async () => "ef".repeat(32);
       window.fetch = async (url, init) => {
+        if (url === "https://account.invalid/api/access/prepare" ||
+            url === "https://account.invalid/api/privacy/prepare") {
+          const body = JSON.parse(init.body);
+          if (body.action === "restart") return Response.json({}, {status: 404});
+          if (body.controllerKey !== "ef".repeat(32)) throw new Error("wrong controller");
+          return Response.json({ hostKey: response });
+        }
         if (url !== "https://account.invalid/api/timer/prepare") throw new Error("wrong endpoint");
         prepared.push(JSON.parse(init.body));
         return Response.json({ hostKey: response });
       };
       accountStore.get().token = "local-test";
+      for (const mode of ["desktop", "viewOnly", "application", "extension", "terminal"]) {
+        const key = await window.layout.connectionKey(api, d.server, d.code, null, mode);
+        checks.push(key === response);
+      }
+      let mismatch = false;
+      try { await window.layout.connectionKey(api, d.server, d.code, savedKey, "desktop"); }
+      catch (e) { mismatch = e.kind === "hostKeyChanged"; }
+      checks.push(mismatch);
       checks.push(!!await run(d, {scheduleShutdown: 15}) && !calls.length); // pinned key mismatch
       d.hostKey = null;
-      checks.push(!!await run(d, "shutdown") && !calls.length);
+      checks.push(!!await run(d, "restart") && !calls.length);
+      for (const op of ["shutdown", "privacyOn", "privacyOff", "lockScreen"]) {
+        checks.push(!await run(d, op) && calls.length === 1 && calls[0][2] === response && !d.hostKey);
+        calls.length = 0;
+      }
       checks.push(!await run(d, "cancelShutdown") && calls[0][2] === response && !d.hostKey);
       checks.push(!await run(d, {scheduleShutdown: 10}) && calls[1][2] === response && !d.hostKey);
+      store.get().devices[0].hostKey = savedKey;
       d.hostKey = savedKey;
       api.deviceAction = async () => { throw {kind:"hostEnded"}; };
       checks.push((await run(d, "restart")).includes("未收到确认"));

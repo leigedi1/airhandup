@@ -13,7 +13,7 @@ publish = false
 
 [dependencies]
 airhand-proto = { path = "../airhand-proto" }
-airhand-link = { path = "../airhand-link" }
+airhand-link = { path = "../airhand-link", features = ["account"] }
 alacritty_terminal = { version = "0.26", default-features = false }
 anyhow = "1"
 bytes = "1"

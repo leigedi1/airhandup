@@ -210,14 +210,12 @@ class ProtocolTest {
     }
 
     @Test
-    fun timersNeverOpenThePairingDesktop() {
+    fun onlyTimersUseTimerPermits() {
         for (action in listOf(DeviceAction.SCHEDULE_SHUTDOWN, DeviceAction.CANCEL_SHUTDOWN)) {
             assertTrue(action.isShutdownTimer)
-            assertFalse(action.requiresPowerPairing)
         }
         for (action in listOf(DeviceAction.SHUTDOWN, DeviceAction.RESTART)) {
             assertFalse(action.isShutdownTimer)
-            assertTrue(action.requiresPowerPairing)
         }
     }
 

@@ -7,6 +7,7 @@
 //   越积越多，Ctrl+C 也马上起作用；
 // * 复制粘贴：选中文字后 Ctrl+C（macOS 是 ⌘C）复制，没选中时 Ctrl+C 照常发给终端；Ctrl+V（⌘V）、右键粘贴。
 //   Linux 终端的习惯 Ctrl+Shift+C / V 也行。
+import { accountStore, connectionKey } from "./account";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -256,11 +257,14 @@ export class TerminalSession {
     this.attemptAt = performance.now();
     let info;
     try {
+      const hostKey = this.pairing || !accountStore.get().token ? this.hostKey : await connectionKey(
+        this.link, this.server, this.code, this.hostKey, "terminal");
+      if (!this.attempt.accepts(gen) || this.disposed) return;
       info = await this.link.connect(
         this.code,
         {
           resume: this.resume,
-          hostKey: this.hostKey,
+          hostKey,
           pairing: this.pairing,
           // 终端会话用不上画质和声音，Rust 那边按默认的
           settings: { fps: 30, bitrateKbps: 4000, maxShort: 1080, adaptive: true, codec: "h264" },

@@ -515,6 +515,22 @@
   color: var(--text-2);
 }
 
+.uu-sidebar-login {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  overflow: auto;
+  padding: 12px;
+  gap: 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.uu-sidebar-login .primary-btn { min-width: 92px; flex-shrink: 0; }
+
 .uu-device-list {
   list-style: none;
   margin: 0;

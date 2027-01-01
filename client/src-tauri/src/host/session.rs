@@ -254,7 +254,6 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
     // 端到端握手：没配对过、又没有配对码的控制端，在这里就被拒绝了（见 gate）。
     // 握手通过就开始采集（不等控制端的确认，省一个往返），确认了才在托盘里显示它（见 Platform::confirmed）。
     // 终端会话（见 super::terminal）不采集、不编码：另一个平台部分
-    let mut announced = false;
     let result = serve(
         inc,
         &*gate,
@@ -262,12 +261,8 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
         audio::QUEUE,
         |admitted, action| {
             use airhand_proto::{handshake::DeviceAction, session::DeviceActionStatus as Status};
-            // 防窥通道不接管键鼠，不登记为独占桌面控制端。
+            // 设备指令在下方单独核验，不能预先登记为已授权的桌面控制端。
             let channel = admitted.mode == SessionMode::DeviceAction(DeviceAction::PrivacyChannel);
-            if !announced && !channel {
-                gate.admitted(session_id, ip, admitted);
-                announced = true;
-            }
             let request = super::device_action::run(gate.clone(), admitted.key, action);
             async move {
                 let result = request.await;

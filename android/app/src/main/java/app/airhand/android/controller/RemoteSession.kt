@@ -365,7 +365,7 @@ class RemoteSession(
                 val cmd = Commands.connect(code, resume, settings, hostKey, pairing, withAudio, privacyWanted,
                     viewOnly = viewOnly, extension = extension, route = app.settings.value.route,
                     takeoverAccount = takeover)
-                val r = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }
+                val r = runCatching { client.connectWithAccess(h, cmd) { closed } }
                     .getOrElse { JSONObject().put("err", JSONObject().put("kind", "failed").put("detail", it.toString())) }
                 if (closed) {
                     r.optJSONObject("ok")?.let { Native.ctlCall(h, Commands.disconnect(it.getInt("sid")).toString()) }

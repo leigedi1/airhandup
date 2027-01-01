@@ -21,6 +21,7 @@
 // * 防窥模式（Windows、macOS 被控端）：新建桌面时可按设备请求开启。实际状态由对方整台电脑共享，
 //   断线重连时带上本次的开关，不用它覆盖设备偏好；
 // * 音画同步（可选）：按采集时间把画面推迟到与声音对齐后再解码显示，见 avsync.ts（也在 Worker 里）。
+import { accountStore, connectionKey } from "./account";
 import {
   api,
   toProblem,
@@ -629,11 +630,14 @@ export class RemoteSession implements GamepadTarget {
     const takeoverAccount = this.takeoverAccount;
     this.takeoverAccount = undefined;
     try {
+      const hostKey = this.pairing || !accountStore.get().token ? this.hostKey : await connectionKey(
+        this.link, this.server, this.code, this.hostKey, this.extension ? "extension" : this.application ? "application" : this.viewOnly ? "viewOnly" : "desktop", !!takeoverAccount);
+      if (!this.attempt.accepts(gen) || this.disposed) return;
       info = await this.link.connect(
         this.code,
         {
           resume: this.resume,
-          hostKey: this.hostKey,
+          hostKey,
           pairing: this.pairing,
           settings: sent,
           route: store.get().route,

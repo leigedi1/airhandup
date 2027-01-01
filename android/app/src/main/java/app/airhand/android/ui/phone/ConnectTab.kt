@@ -235,7 +235,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val hostState by HostState.flow.collectAsState()
     val selfCode = (hostState.code ?: app.hostCodes.displayCode())?.filter(Char::isDigit).orEmpty()
     val allDevices by app.devices.flow.collectAsState()
-    val devices = remember(allDevices, address, settings.showSelfDevice, selfCode) {
+    val accountState by app.account.flow.collectAsState()
+    val devices = remember(allDevices, address, settings.showSelfDevice, selfCode, accountState.user?.id) {
+        if (accountState.user == null) return@remember emptyList<SavedDevice>()
         allDevices.filter {
             it.server.equals(address, true) &&
                 (settings.showSelfDevice || selfCode.isEmpty() || it.code.filter(Char::isDigit) != selfCode)
@@ -271,7 +273,6 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     var onlineExpanded by rememberSaveable { mutableStateOf(true) }
     var unknownExpanded by rememberSaveable { mutableStateOf(true) }
     var offlineExpanded by rememberSaveable { mutableStateOf(true) }
-    val accountState by app.account.flow.collectAsState()
     var renaming by remember { mutableStateOf<SavedDevice?>(null) }
     var confirming by remember(client) { mutableStateOf<Pair<SavedDevice, DeviceAction>?>(null) }
     // 配对重试沿用原会话的连接方式（null 是终端），不用可能已改变的首页选项。
@@ -769,7 +770,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
 
         if (devices.isEmpty()) {
             item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
-            item { EmptyDevices() }
+            item { EmptyDevices(if (accountState.user == null) ({ accountDialog = true }) else null) }
         } else if (isUuHome) {
             val select: (SavedDevice) -> Unit = { selectedDeviceId = it.id }
             deviceSection(onlineDevices, true, onlineExpanded, accountState.wallpapers, select) {
@@ -828,7 +829,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         }
     }
 
-    confirming?.let { (device, action) ->
+    confirming?.takeIf { accountState.user != null }?.let { (device, action) ->
         val name = listOf(device.title(), Code.format(device.code)).filter { it.isNotBlank() }.joinToString(" · ")
         val label = stringResource(action.label)
         fun submitAction(minutes: Int? = null) {
@@ -841,7 +842,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             scope.launch {
                 val problem = client.deviceAction(device, action, minutes, app.account)
                 if (app.controller !== client) return@launch
-                if (problem?.kind == "pairingRequired" && action.requiresPowerPairing) {
+                if (problem?.kind == "pairingRequired") {
                     // 配对走单独的观看会话，成功后也不能自动重发电源操作。
                     if (app.session.value == null) {
                         askUser = PairingPrompt(device.code, problem, Mode.VIEW_ONLY, forPower = true)
@@ -1269,7 +1270,7 @@ private fun ServerProblemCard(text: String, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun EmptyDevices() {
+private fun EmptyDevices(login: (() -> Unit)?) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1284,10 +1285,14 @@ private fun EmptyDevices() {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            stringResource(R.string.my_devices_empty),
+            stringResource(if (login == null) R.string.my_devices_empty else R.string.devices_login_hint),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (login != null) {
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.Button(onClick = login) { Text(stringResource(R.string.account_login)) }
+        }
     }
 }
 

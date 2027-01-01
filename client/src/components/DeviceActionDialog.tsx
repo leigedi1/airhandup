@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DeviceAction, SavedDevice } from "../lib/api";
 import { fmtCode, deviceTitle } from "../lib/devices";
+import { store } from "../lib/store";
 import { submitDeviceAction } from "../lib/device-actions";
 import { useT } from "../lib/i18n";
 
@@ -63,6 +64,12 @@ export function DeviceActionDialog({ device, initial, onClose }: {
             (schedule ? t("deviceOp.scheduled", { minutes: +minutes })
             : op === "cancelShutdown" ? t("deviceOp.cancelled") : t("deviceOp.received", { action: label }))}</p>
           {!busy && <div className="action-buttons">
+            {(error === t("deviceOp.pair") || error === t("deviceOp.timerAuth")) && (
+              <button type="button" className="ghost-btn" onClick={() => {
+                onClose();
+                store.patchDraft({ code: device.code, mode: "viewOnly", pairing: "", error: { kind: "pairingRequired" } });
+              }}>{t("devices.pair")}</button>
+            )}
             <button type="button" className="primary-btn" autoFocus onClick={onClose}>{t("session.close")}</button>
           </div>}
         </>

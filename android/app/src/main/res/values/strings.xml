@@ -75,12 +75,13 @@
     <string name="my_devices">My devices</string>
     <string name="device_online">Device online</string>
     <string name="device_offline">Device offline</string>
+    <string name="devices_login_hint">No device history. Sign in to view it.</string>
     <string name="my_devices_empty">Devices you connect to are saved here, so next time it\'s a single tap</string>
     <string name="device_waiting">Offline · connects automatically when it\'s back</string>
     <string name="device_waiting_tv">Offline · connects automatically when it\'s back (press again to cancel)</string>
     <string name="device_rename">Rename</string>
     <string name="device_persistent_privacy">Privacy</string>
-    <string name="privacy_pair_hint">Find the pairing code in Settings → Security on the computer. After pairing, return here to set privacy mode.</string>
+    <string name="privacy_pair_hint">Find the 6-digit pairing code in Settings → This device → Security on the computer, or Share screen on the phone.</string>
     <string name="privacy_waiting">Waiting for the display</string>
     <string name="privacy_not_active">Could not start</string>
     <string name="privacy_temporary">This session only</string>
@@ -113,7 +114,7 @@
     <string name="shutdown_cancelled">Shutdown timer cancelled on “%1$s”</string>
     <string name="shutdown_timer_auth">Shutdown timer not authorized. Check that both devices use the same account and update the desktop app.</string>
     <string name="shutdown_no_timer">No shutdown is scheduled</string>
-    <string name="power_pair_hint">Find the 6-digit code in Airhandup under Settings → Security on the computer. After pairing, come back here and select the action again.</string>
+    <string name="power_pair_hint">Find the 6-digit pairing code in Settings → This device → Security on the computer, or Share screen on the phone.</string>
     <string name="power_pair_connect">Pair and view desktop</string>
     <string name="power_pair_busy">End the current desktop session before pairing this computer.</string>
     <string name="device_lock_confirm">Lock the screen on “%1$s”? You may need to unlock it in person.</string>
@@ -128,7 +129,7 @@
     <!-- Share tab -->
     <string name="share_title">Share this phone</string>
     <string name="share_intro_title">Get remote help</string>
-    <string name="share_intro_body">First connections need both the control and pairing codes. Share them only with people you trust.</string>
+    <string name="share_intro_body">Devices verified on the same account connect directly. Other devices need a pairing code the first time.</string>
     <string name="share_control_active">Remote control is on. Others can operate this phone.</string>
     <string name="share_start">Start sharing screen</string>
     <string name="share_cancelled">Cancelled, sharing didn\'t start</string>
@@ -137,7 +138,7 @@
     <string name="share_code_message">Connect to my phone with Airhandup, control code: %1$s</string>
     <string name="share_codes_message">Connect to my phone with Airhandup, control code: %1$s, pairing code (only needed the first time): %2$s</string>
     <string name="share_pairing">Pairing code</string>
-    <string name="share_pairing_desc">A device connecting for the first time also needs this code. Once paired, the control code alone is enough</string>
+    <string name="share_pairing_desc">Devices verified on the same account connect directly. Other devices need a pairing code the first time.</string>
     <string name="share_pairing_locked">Pairing is paused after too many wrong codes. Pick a new pairing code to allow pairing again</string>
     <string name="share_pairing_new">New pairing code</string>
     <plurals name="share_forget_paired">
@@ -154,7 +155,7 @@
     <string name="connected_can_view">It can see this phone\'s screen.</string>
     <string name="connected_text">%1$s From %2$s. Safety code %3$s: the other device shows the same one if nobody is in between.</string>
     <string name="settings_paired">Paired devices</string>
-    <string name="settings_paired_none">None yet (a device enters the pairing code the first time it connects)</string>
+    <string name="settings_paired_none">No paired devices yet</string>
     <plurals name="settings_paired_count">
         <item quantity="one">%1$d device connects with the control code alone · tap to forget</item>
         <item quantity="other">%1$d devices connect with the control code alone · tap to forget</item>
@@ -185,7 +186,7 @@
     <string name="session_safety">Safety code %1$s</string>
     <string name="pairing_title">Enter the pairing code</string>
     <string name="pairing_label">Pairing code</string>
-    <string name="pairing_hint">The 6-digit pairing code shown on the other device (on Airhandup\'s home page on a computer, under Share screen in Airhandup on a phone). It remembers this phone once paired</string>
+    <string name="pairing_hint">Find the 6-digit pairing code in Settings → This device → Security on the computer, or Share screen on the phone.</string>
     <string name="perm_battery">Run in background</string>
     <string name="perm_battery_desc">Keeps the system from stopping sharing when the screen is locked or you switch apps</string>
     <string name="a11y_guide_title">Turn on remote control</string>
@@ -802,7 +803,7 @@
     <string name="problem_server_timeout">The server didn\'t answer in time</string>
     <string name="problem_host_offline">The device is offline</string>
     <string name="problem_host_key_changed">The other device\'s identity differs from the last connection: it may have reinstalled Airhandup, or someone may be impersonating it. Once you\'ve confirmed it was reinstalled, enter its current pairing code to pair again</string>
-    <string name="problem_pairing_required">First connection to this device: enter its pairing code, shown on Airhandup\'s home page on a computer or under Share screen in Airhandup on a phone</string>
+    <string name="problem_pairing_required">Find the 6-digit pairing code in Settings → This device → Security on the computer, or Share screen on the phone.</string>
     <string name="problem_pairing_failed">Wrong pairing code, check the one shown on the other device</string>
     <string name="problem_pairing_unavailable">The other device paused pairing after too many wrong codes: ask its user to pick a new pairing code</string>
     <string name="problem_peer_incompatible_update_app">Incompatible with the other device: it\'s newer, please update Airhandup on this phone</string>

@@ -349,6 +349,17 @@ class AccountStore(context: Context) {
         return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
     }
 
+    internal fun prepareAccess(server: String, code: String, controllerKey: String, action: String,
+                               takeover: Boolean = false): String? {
+        val snapshot = _flow.value
+        if (snapshot.user == null || snapshot.token.isEmpty() || baseUrl.isEmpty()) return null
+        val body = JSONObject().put("server", server).put("code", code)
+            .put("controllerKey", controllerKey).put("action", action).put("takeover", takeover)
+        val result = request("POST", "/api/access/prepare", body, snapshot.token, timeoutMs = 4_000)
+        if (_flow.value.token != snapshot.token) return null
+        return result.optString("hostKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+    }
+
     internal fun preparePrivacy(device: SavedDevice, controllerKey: String, action: String): String? {
         val snapshot = _flow.value
         if (snapshot.user == null || snapshot.token.isEmpty() || baseUrl.isEmpty()) return null
@@ -409,6 +420,7 @@ class AccountStore(context: Context) {
                         .put("name", localName)
                         .put("alias", JSONObject.NULL)
                         .put("os", "Android")
+                        .put("hostKey", app.airhand.android.host.HostService.publicKey(localCode))
                         .put("isSelf", true),
                 )
             }

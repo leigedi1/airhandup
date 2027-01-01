@@ -145,6 +145,31 @@ class AccountTests(unittest.TestCase):
             ).fetchone()[0], 1)
         self.send(self.request(path, {"offer": None}, token))
 
+    def test_access_is_bound_to_both_sessions_and_the_host_account(self):
+        host = self.register()
+        uid = self.send(self.request("/api/auth/me", token=host))["user"]["id"]
+        controller = self.send(self.request("/api/auth/login", {
+            "account": self.username, "password": self.password,
+        }))["token"]
+        self.username = uuid.uuid4().hex
+        other = self.register()
+        device = dict(server="relay", code="654321", isSelf=True, name="Screen", hostKey="a1"*32)
+        request = dict(server="relay", code="654321", action="desktop", controllerKey="b2"*32)
+        check = dict(accountId=str(uid), hostKey=device["hostKey"], **request)
+        prepare, consume = "/api/access/prepare", "/api/access/consume"
+        self.send(self.request("/api/devices/sync", {"devices": [device]}, host))
+        self.send(self.request(prepare, request, other), 404)
+        # Copying a device entry to another account does not authorize access to the original host.
+        self.send(self.request("/api/devices/sync", {"devices": [device]}, other))
+        self.send(self.request(prepare, request, other))
+        self.assertFalse(self.send(self.request(consume, check, signed=False))["accepted"])
+        self.send(self.request(prepare, request, controller))
+        self.send(self.request("/api/auth/logout", {}, controller))
+        self.assertFalse(self.send(self.request(consume, check, signed=False))["accepted"])
+        self.send(self.request(prepare, request, host))
+        self.send(self.request("/api/auth/logout", {}, host))
+        self.assertFalse(self.send(self.request(consume, check, signed=False))["accepted"])
+
     def test_shutdown_timer_grants(self):
         host = self.register()
         uid = self.send(self.request("/api/auth/me", token=host))["user"]["id"]
@@ -160,6 +185,22 @@ class AccountTests(unittest.TestCase):
         check = dict(controllerKey=request["controllerKey"], hostKey=device["hostKey"],
                      minutes=30, accountId=str(uid))
 
+        access = "/api/access/"
+        for scope in ("desktop", "viewOnly", "application", "terminal", "extension",
+                      "shutdown", "restart", "lockScreen", "powerMenu"):
+            ask = dict(request, action=scope)
+            verify_access = dict(check, action=scope)
+            self.send(self.request(access + "prepare", ask, phone, signed=False), 401)
+            self.assertEqual(self.send(self.request(access + "prepare", ask, phone))["hostKey"], device["hostKey"])
+            for wrong in (dict(verify_access, takeover=True), dict(verify_access, accountId="0"),
+                          dict(verify_access, controllerKey="f"*64), dict(verify_access, hostKey="e"*64)):
+                self.assertFalse(self.send(self.request(access + "consume", wrong, signed=False))["accepted"])
+            for expected in (True, False):
+                self.assertEqual(self.send(self.request(access + "consume", verify_access, signed=False))["accepted"], expected)
+        self.send(self.request(access + "prepare", dict(request, action="privacyOn"), phone), 400)
+        self.send(self.request(access + "prepare", dict(request, action="desktop", takeover=True), phone))
+        self.assertFalse(self.send(self.request(access + "consume", dict(check, action="desktop"), signed=False))["accepted"])
+        self.assertTrue(self.send(self.request(access + "consume", dict(check, action="desktop", takeover=True), signed=False))["accepted"])
         privacy = "/api/privacy/"
         def verify(action):
             return self.send(self.request(privacy + "consume", dict(check, action=action), signed=False))["accepted"]

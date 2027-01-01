@@ -417,10 +417,6 @@ where
     if admitted.admission == Admission::Known {
         info!(session_id, "a known controller connected");
     }
-    if admitted.kick_others {
-        info!(session_id, "same-account takeover accepted, kicking previous controller(s)");
-        let _ = inc.takeover.send(session_id);
-    }
     let policy = gate.view_only();
     if let SessionMode::DeviceAction(action) = admitted.mode {
         if action == DeviceAction::PrivacyChannel {
@@ -436,7 +432,7 @@ where
                     result = tokio::time::timeout(std::time::Duration::from_secs(35), io.incoming.recv()) => result,
                 };
                 let Ok(Some(Request::PrivacyControl(value))) = command else { break };
-                if kick.has_changed().unwrap_or(true) || !gate.is_known(&admitted.key) {
+                if kick.has_changed().unwrap_or(true) || (admitted.admission == Admission::Known && !gate.is_known(&admitted.key)) {
                     break;
                 }
                 let action = match value {
@@ -462,7 +458,7 @@ where
             () = tokio::time::sleep(CONFIRM_TIMEOUT) => bail!("unconfirmed device action"),
             confirmed = io.incoming.confirmation() => {
                 confirmed?;
-                if kick.has_changed().unwrap_or(true) || !gate.is_known(&admitted.key) {
+                if kick.has_changed().unwrap_or(true) || (admitted.admission == Admission::Known && !gate.is_known(&admitted.key)) {
                     HostMsg::Bye(ByeReason::Kicked)
                 } else if *policy.borrow() {
                     HostMsg::DeviceAction(DeviceActionStatus::Unavailable)
@@ -509,6 +505,12 @@ where
         }
     };
     let on_started = || started.notify_one();
+    let on_confirmed = || {
+        if admitted.kick_others {
+            info!(session_id, "confirmed same-account takeover");
+            let _ = inc.takeover.send(session_id);
+        }
+    };
     let result = tokio::select! {
         biased;
         winner = wait_takeover => {
@@ -528,6 +530,7 @@ where
             &mut io.writer,
             &mut terms,
             &on_started,
+            &on_confirmed,
         ) => r,
     };
     // 先停掉还拿着发送端的东西，写任务才能把排着的（例如 Bye）发完
@@ -552,6 +555,7 @@ async fn drive<P: Platform>(
     writer: &mut Writer,
     terms: &mut Option<SessionTerms>,
     started: &(dyn Fn() + Sync),
+    on_confirmed: &(dyn Fn() + Sync),
 ) -> Result<()> {
     // 本机用户可能在端到端握手期间已经点了断开，不能先开始采集再处理这个通知。
     if kick.has_changed().unwrap_or(false) {
@@ -624,6 +628,7 @@ async fn drive<P: Platform>(
                 }
                 confirmed = true;
                 info!(session_id, "the controller confirmed the handshake");
+                on_confirmed();
                 platform.confirmed();
                 if let Some(t) = terms {
                     t.confirmed(&admitted.name);
@@ -829,6 +834,7 @@ mod tests {
                 &mut kick_rx,
                 &mut writer,
                 &mut None,
+                &|| {},
                 &|| {},
             )
             .await

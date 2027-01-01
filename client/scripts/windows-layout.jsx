@@ -9,7 +9,7 @@ import { SettingsView } from "/src/components/SettingsView";
 import { TitleBar } from "/src/components/TitleBar";
 import { WallpaperProvider } from "/src/components/Wallpaper";
 import { api } from "/src/lib/api";
-import { accountStore } from "/src/lib/account";
+import { accountStore, connectionKey } from "/src/lib/account";
 import { setLang } from "/src/lib/i18n";
 import { store, useStore } from "/src/lib/store";
 import "/src/styles.css";
@@ -86,7 +86,7 @@ function Console() {
 }
 
 const calls = [], disconnected = [], clipboard = [];
-window.layout = { store, setLang, calls, disconnected, clipboard, api, accountStore, submitDeviceAction,
+window.layout = { store, setLang, calls, disconnected, clipboard, api, accountStore, connectionKey, submitDeviceAction,
   open: code => openSession(code, presetSettings(store.get().draft.preset, "h264")) };
 setLang("zh");
 createRoot(document.getElementById("root")).render(<Console />);

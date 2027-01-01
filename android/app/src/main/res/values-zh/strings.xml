@@ -74,12 +74,13 @@
     <string name="my_devices">我的设备</string>
     <string name="device_online">设备在线</string>
     <string name="device_offline">设备离线</string>
+    <string name="devices_login_hint">暂无历史设备，登录后查看</string>
     <string name="my_devices_empty">连接成功的设备会保存在这里，下次点一下就能连</string>
     <string name="device_waiting">对方不在线 · 上线后自动连接</string>
     <string name="device_waiting_tv">对方不在线 · 上线后自动连接（再按一次取消）</string>
     <string name="device_rename">重命名</string>
     <string name="device_persistent_privacy">防窥</string>
-    <string name="privacy_pair_hint">在电脑端 Airhandup 的“设置 → 安全”查看配对码。配对后返回这里，再设置防窥。</string>
+    <string name="privacy_pair_hint">在对方电脑的「设置 → 本机 → 安全」或手机的「共享本机」中查看 6 位配对码。</string>
     <string name="privacy_waiting">等待生效</string>
     <string name="privacy_not_active">未生效</string>
     <string name="privacy_temporary">仅本次连接</string>
@@ -112,7 +113,7 @@
     <string name="shutdown_cancelled">“%1$s”的定时关机已取消</string>
     <string name="shutdown_timer_auth">未获得定时关机权限。请确认手机和电脑已登录同一账户，并更新电脑端。</string>
     <string name="shutdown_no_timer">当前没有定时关机任务</string>
-    <string name="power_pair_hint">在电脑端 Airhandup 的“设置 → 安全”里查看 6 位配对码。配对后返回此页，再选择电源操作。</string>
+    <string name="power_pair_hint">在对方电脑的「设置 → 本机 → 安全」或手机的「共享本机」中查看 6 位配对码。</string>
     <string name="power_pair_connect">配对并查看桌面</string>
     <string name="power_pair_busy">请先结束当前桌面连接，再配对这台电脑。</string>
     <string name="device_lock_confirm">确定锁定“%1$s”的屏幕？你可能需要在设备上解锁。</string>
@@ -127,7 +128,7 @@
     <!-- 共享本机 -->
     <string name="share_title">共享本机</string>
     <string name="share_intro_title">共享屏幕</string>
-    <string name="share_intro_body">首次连接需要控制码和配对码。请只发给信任的人。</string>
+    <string name="share_intro_body">同账户设备验证通过后可直接连接。其他设备首次连接时需要配对码。</string>
     <string name="share_control_active">对方可以操作这台手机</string>
     <string name="share_start">开始共享屏幕</string>
     <string name="share_cancelled">已取消，没有开始共享</string>
@@ -136,7 +137,7 @@
     <string name="share_code_message">用 Airhandup 连接我的手机，控制码：%1$s</string>
     <string name="share_codes_message">用 Airhandup 连接我的手机，控制码：%1$s，配对码（只在第一次连接时要）：%2$s</string>
     <string name="share_pairing">配对码</string>
-    <string name="share_pairing_desc">首次连接时使用，配对后只需控制码。</string>
+    <string name="share_pairing_desc">同账户设备验证通过后可直接连接。其他设备首次连接时需要配对码。</string>
     <string name="share_pairing_locked">有人多次输错配对码，配对已暂停。换一个配对码就恢复</string>
     <string name="share_pairing_new">换一个配对码</string>
     <plurals name="share_forget_paired">
@@ -152,7 +153,7 @@
     <string name="connected_can_view">对方能看到这台手机的屏幕。</string>
     <string name="connected_text">%1$s来自 %2$s。安全码 %3$s：中间没有人的话，对方显示的是同一个。</string>
     <string name="settings_paired">配对过的设备</string>
-    <string name="settings_paired_none">还没有（第一次连接本机的设备要输入配对码）</string>
+    <string name="settings_paired_none">暂无已配对设备</string>
     <plurals name="settings_paired_count">
         <item quantity="other">%1$d 台设备只用控制码就能连本机 · 点一下忘掉它们</item>
     </plurals>
@@ -181,7 +182,7 @@
     <string name="session_safety">安全码 %1$s</string>
     <string name="pairing_title">输入配对码</string>
     <string name="pairing_label">配对码</string>
-    <string name="pairing_hint">对方显示的 6 位配对码（电脑在 Airhandup 主页上，手机在 Airhandup 的“共享本机”页）。配对之后对方记住这台手机，下次不用再输</string>
+    <string name="pairing_hint">在对方电脑的「设置 → 本机 → 安全」或手机的「共享本机」中查看 6 位配对码。</string>
     <string name="perm_battery">后台运行</string>
     <string name="perm_battery_desc">防止锁屏或切到后台时共享中断。</string>
     <string name="a11y_guide_title">开启远程操作</string>
@@ -793,7 +794,7 @@
     <string name="problem_server_timeout">服务器响应超时</string>
     <string name="problem_host_offline">对方已离线</string>
     <string name="problem_host_key_changed">对方设备的身份和上次连接时不一样：可能是对方重装了 Airhandup，也可能有人在冒充它。确认是对方重装之后，输入对方现在的配对码重新配对</string>
-    <string name="problem_pairing_required">第一次连接这台设备，需要配对码：电脑在对方 Airhandup 的主页上，手机在对方 Airhandup 的“共享本机”页</string>
+    <string name="problem_pairing_required">在对方电脑的「设置 → 本机 → 安全」或手机的「共享本机」中查看 6 位配对码。</string>
     <string name="problem_pairing_failed">配对码不对，请核对对方显示的配对码</string>
     <string name="problem_pairing_unavailable">对方暂停了配对（有人多次输错配对码）：请对方换一个配对码</string>
     <string name="problem_peer_incompatible_update_app">与对方设备的版本不兼容：对方较新，请更新这台手机上的 Airhandup</string>

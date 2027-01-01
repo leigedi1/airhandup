@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "airhand"
-version = "1.0.22"
+version = "1.0.23"
 dependencies = [
  "airhand-dock",
  "airhand-link",
@@ -163,6 +163,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ureq",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-import { accountStore, prepareShutdownTimer } from "./account";
+import { accountStore, prepareAccess, prepareShutdownTimer } from "./account";
 import { rememberPrivacy } from "./actions";
 import { toProblem, type DeviceAction, type SavedDevice } from "./api";
 import { sameDevice } from "./devices";
@@ -24,10 +24,11 @@ export async function submitDeviceAction(device: SavedDevice, action: DeviceActi
   try {
     let key = device.hostKey;
     const token = accountStore.get().token;
-    if (minutes !== null && token) {
+    if (token) {
       const cloud = await link.controllerPublicKey()
-        .then(controller => prepareShutdownTimer(server, code, controller, minutes)).catch(() => null);
-      if (token !== accountStore.get().token) return t("deviceOp.timerAuth");
+        .then(controller => minutes !== null ? prepareShutdownTimer(server, code, controller, minutes)
+          : prepareAccess(server, code, controller, String(action))).catch(() => null);
+      if (token !== accountStore.get().token) return t("deviceOp.changed");
       if (key && cloud && key.toLowerCase() !== cloud.toLowerCase()) return problemText({ kind: "hostKeyChanged" });
       key ||= cloud;
     }
