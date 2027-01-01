@@ -67,25 +67,14 @@ export function formatDuration(ms: number): string {
 
 /** 跟踪会话进入 live 后的持续时间（每秒刷新） */
 export function useSessionElapsed(s: RemoteSession | undefined): string {
-  const startedRef = useRef<{ id: string; at: number } | null>(null);
   const [, setTick] = useState(0);
-  const live = s?.state === "live";
-  const id = s?.id ?? "";
-
+  const since = s?.state === "live" ? s.liveSince : 0;
   useEffect(() => {
-    if (!live || !id) {
-      startedRef.current = null;
-      return;
-    }
-    if (!startedRef.current || startedRef.current.id !== id) {
-      startedRef.current = { id, at: Date.now() };
-    }
-    const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
+    if (!since) return;
+    const timer = window.setInterval(() => setTick(n => n + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [live, id]);
-
-  if (!live || !startedRef.current || startedRef.current.id !== id) return "00:00:00";
-  return formatDuration(Date.now() - startedRef.current.at);
+  }, [since]);
+  return formatDuration(since ? Date.now() - since : 0);
 }
 
 /** 四格信号强度图标 + 会话时长（点击弹出网络与编解码详情卡片） */

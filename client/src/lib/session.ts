@@ -175,6 +175,7 @@ export class RemoteSession implements GamepadTarget {
   appPopupBlocked = false;
   appSeparate = true;
   private appFirstSeq?: number;
+  liveSince = 0;
   readonly id = `s${nextId++}`;
   readonly code: string;
   readonly server: string;
@@ -435,7 +436,7 @@ export class RemoteSession implements GamepadTarget {
     // 只在新建会话时应用默认值。重连时 start() 使用会话内的实际选择。
     this.audioEnabled = !this.application && store.get().playRemoteSound;
     this.hostMuteWanted = mode === "desktop" && saved?.autoHostMute === true;
-    this.privacyWanted = mode === "desktop" && saved?.autoPrivacy === true;
+    this.privacyWanted = mode === "desktop" && (saved?.persistentPrivacy === true || saved?.autoPrivacy === true);
     if (mode !== "desktop") this.clipboardSync = this.gamepadEnabled = false;
     this.code = code;
     this.codeNum = Number(code.replace(/\D/g, ""));
@@ -453,7 +454,7 @@ export class RemoteSession implements GamepadTarget {
       }
     }
     this.pairing = pairing ?? null;
-    this.screen = sessionWindow?.screen ?? document.createElement("div");
+    this.screen = (sessionWindow?.doc ?? document).createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
     const first = this.newCanvas(null);
@@ -624,7 +625,7 @@ export class RemoteSession implements GamepadTarget {
     const view = this.extension ? [] : this.wantedView();
     this.placeCanvases(view.map((v) => v.display));
     this.sentView = null;
-    const clipboard = !this.viewOnly && this.clipboardSync;
+    const clipboard = this.clipboardActive;
     const takeoverAccount = this.takeoverAccount;
     this.takeoverAccount = undefined;
     try {
@@ -671,7 +672,7 @@ export class RemoteSession implements GamepadTarget {
     this.connectedOnce = true;
     this.sid = info.sid;
     this.nativeFailures = 0;
-    if (clipboard && this.viewOnly) this.command({ cmd: "clipboardSync", sid: info.sid, enabled: false });
+    if (clipboard !== this.clipboardActive) this.updateClipboardSync();
     this.hostName = info.hostName;
     this.hostOs = info.hostOs;
     // 收到对方的 hello 才算开始；
@@ -848,12 +849,6 @@ export class RemoteSession implements GamepadTarget {
     for (const name of [...this.popouts.keys()]) this.dropPopout(name);
     for (const p of this.opening.values()) p.close();
     this.opening.clear();
-    if (this.sessionWindow) {
-      this.sessionWindow.onClosed = null;
-      this.sessionWindow.onFocus = this.sessionWindow.onChange = this.sessionWindow.onResize = null;
-      this.sessionWindow.onVisibilityChange = null;
-      this.sessionWindow.close();
-    }
     this.emit();
   }
 
@@ -862,6 +857,7 @@ export class RemoteSession implements GamepadTarget {
   private onEvent(ev: SessionEvent) {
     switch (ev.type) {
       case "hello":
+        this.liveSince = Date.now();
         this.state = "live";
         this.hostName = ev.hostname;
         this.hostOs = ev.os;
@@ -1733,6 +1729,7 @@ export class RemoteSession implements GamepadTarget {
   setForeground(v: boolean) {
     if (this.foreground === v) return;
     this.foreground = v;
+    if (this.sessionWindow && this.clipboardSync) this.updateClipboardSync();
     if (!v) this.stopUsbVideo();
     if (this.virtualDisplayChoice?.follow) this.syncVirtualDisplay();
     this.syncAudio();
@@ -2453,17 +2450,26 @@ export class RemoteSession implements GamepadTarget {
       this.restoreDisplayPending = !!this.virtualDisplayChoice;
       this.restoreLayoutPending = !!this.virtualLayoutChoice?.length;
     }
-    if (this.sid !== null) this.command({ cmd: "clipboardSync", sid: this.sid, enabled: this.clipboardSync });
+    this.updateClipboardSync();
     this.input.interactive = this.interactive && !on;
     this.syncGamepads();
     this.applyCursor();
     this.pushSettings();
   }
 
+  // A background remote tab must not receive clipboard changes meant for a different device.
+  private get clipboardActive() {
+    return this.clipboardSync && !this.viewOnly && (!this.sessionWindow || this.foreground);
+  }
+
+  private updateClipboardSync() {
+    if (this.sid !== null) this.command({ cmd: "clipboardSync", sid: this.sid, enabled: this.clipboardActive });
+  }
+
   setClipboardSync(v: boolean) {
     if (this.viewOnly) return;
     this.clipboardSync = v;
-    if (this.sid !== null) this.command({ cmd: "clipboardSync", sid: this.sid, enabled: v });
+    this.updateClipboardSync();
     this.emit();
   }
 
@@ -2474,7 +2480,7 @@ export class RemoteSession implements GamepadTarget {
    * 返回公告了没有
    */
   offerFiles(files: LocalFiles): boolean {
-    if (this.viewOnly || this.sid === null || !this.clipboardSync) return false;
+    if (this.sid === null || !this.clipboardActive) return false;
     this.link.offerFiles(this.sid, files).catch((e) => {
       // 对方的版本旧，不支持剪贴板里的文件
       this.notice = { kind: "filesUnsupported" };

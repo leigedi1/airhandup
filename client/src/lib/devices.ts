@@ -108,6 +108,8 @@ export function remember(
     swapCtrlCommand: seen.swapCtrlCommand ?? old?.swapCtrlCommand ?? false,
     // 只在用户更改时更新，连接和重连（包括终端、扩展屏）不覆盖。
     autoPrivacy: old?.autoPrivacy ?? false,
+    ...(old?.persistentPrivacy && old.hostKey && (!seen.hostKey || seen.hostKey === old.hostKey)
+      ? { persistentPrivacy: true } : {}),
     autoHostMute: old?.autoHostMute ?? false,
     viewStyle: old?.viewStyle ?? null,
     virtualDisplay: old?.virtualDisplay ?? null,
@@ -123,7 +125,7 @@ export function patchDevice(
   list: SavedDevice[],
   id: DeviceId,
   patch: Partial<Pick<SavedDevice,
-    "alias" | "quality" | "mouse" | "swapCtrlCommand" | "autoPrivacy" | "autoHostMute" | "viewStyle" | "virtualDisplay" | "virtualLayout"
+    "alias" | "quality" | "mouse" | "swapCtrlCommand" | "autoPrivacy" | "persistentPrivacy" | "autoHostMute" | "viewStyle" | "virtualDisplay" | "virtualLayout"
   >>,
 ) {
   if (!list.some((d) => sameDevice(d, id))) return list;

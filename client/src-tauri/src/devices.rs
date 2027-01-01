@@ -87,6 +87,9 @@ pub struct Device {
     /// 新建远程桌面时请求防窥，不保存会话中临时切换的状态。
     #[serde(default)]
     pub auto_privacy: bool,
+    /// Last acknowledged standalone privacy request, independent of auto privacy.
+    #[serde(default)]
+    pub persistent_privacy: bool,
     /// 新建远程桌面时请求静音对方的默认输出，与本机播放无关。
     #[serde(default)]
     pub auto_host_mute: bool,
@@ -239,6 +242,7 @@ fn from_table(t: &Table) -> Option<Device> {
             .and_then(mouse_mode)
             .map(Into::into),
         swap_ctrl_command: t.get("swap_ctrl_command").and_then(Item::as_bool) == Some(true),
+        persistent_privacy: t.get("persistent_privacy").and_then(Item::as_bool) == Some(true),
         auto_privacy: t.get("auto_privacy").and_then(Item::as_bool) == Some(true),
         auto_host_mute: t.get("auto_host_mute").and_then(Item::as_bool) == Some(true),
         view_style: t.get("view_style").and_then(view_style_from),
@@ -403,6 +407,9 @@ pub fn to_table(d: &Device) -> Option<Table> {
     if d.swap_ctrl_command {
         t["swap_ctrl_command"] = toml_edit::value(true);
     }
+    if d.persistent_privacy {
+        t["persistent_privacy"] = toml_edit::value(true);
+    }
     if d.auto_privacy {
         t["auto_privacy"] = toml_edit::value(true);
     }
@@ -547,6 +554,7 @@ mod tests {
             mouse: Some("game".into()),
             swap_ctrl_command: true,
             auto_privacy: true,
+            persistent_privacy: true,
             auto_host_mute: true,
             view_style: Some(ViewStyle::Native { percent: 150 }),
             virtual_layout: vec![],
@@ -640,6 +648,7 @@ mod tests {
             mouse: None,
             swap_ctrl_command: false,
             auto_privacy: false,
+            persistent_privacy: false,
             auto_host_mute: false,
             view_style: None,
             virtual_display: None,

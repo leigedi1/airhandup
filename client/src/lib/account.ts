@@ -389,6 +389,16 @@ export async function bindEmail(email: string, code: string, password: string): 
   return data.user;
 }
 
+/** Same-account authorization only covers this timer. Never save the response as a pairing. */
+export async function prepareShutdownTimer(server: string, code: string, controllerKey: string, minutes: number) {
+  if (!state.user || !state.token || !/^[0-9a-f]{64}$/i.test(controllerKey)) return null;
+  const data = await request<{ hostKey?: string }>("/api/timer/prepare", {
+    method: "POST", body: JSON.stringify({ server, code, controllerKey, minutes }),
+    signal: AbortSignal.timeout(4000),
+  });
+  return data.hostKey && /^[0-9a-f]{64}$/i.test(data.hostKey) ? data.hostKey : null;
+}
+
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
   await request("/api/account/password", {
     method: "POST",

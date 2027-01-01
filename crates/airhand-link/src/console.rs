@@ -116,6 +116,8 @@ pub enum WsMessage {
 
 /// 一个控制台用到的、由宿主（桌面版 / 网页版）给的东西
 pub struct Setup {
+    /// Only the local desktop console may initiate one-shot host operations.
+    pub allow_device_actions: bool,
     pub link: Arc<LinkConfig>,
     /// 本机的身份（端到端加密，见 [`crate::controller`] 的"端到端加密"）
     pub identity: Identity,
@@ -250,6 +252,14 @@ fn file_message(req: u32, r: Result<&[u8], FileError>) -> Bytes {
 #[serde(tag = "cmd", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Call {
     AppInfo,
+    ControllerPublicKey,
+    DeviceAction {
+        server: String,
+        code: String,
+        host_key: String,
+        resume: Option<airhand_proto::signal::ResumeToken>,
+        action: airhand_proto::handshake::DeviceAction,
+    },
     WatchDevices {
         generation: u32,
         devices: Vec<WatchedDevice>,
@@ -427,6 +437,12 @@ where
         })
     };
     let mut console = Console {
+        action_identity: setup.allow_device_actions.then(|| {
+            (
+                setup.link.server.clone(),
+                crate::secure::hex(setup.identity.public()),
+            )
+        }),
         svc: Arc::new(ControllerService::start(
             setup.link,
             Handle::current(),
@@ -634,6 +650,7 @@ impl SessionUi for ConsoleUi {
 type RemoteFiles = Arc<Mutex<HashMap<(u32, u32), Arc<tokio::sync::Mutex<RemoteFile>>>>>;
 
 struct Console {
+    action_identity: Option<(String, String)>,
     svc: Arc<ControllerService>,
     /// 控制台这边复制的文件：被控端来取时问控制台
     local: Arc<LocalLink>,
@@ -793,6 +810,43 @@ impl Console {
         };
         let result = match req.call {
             Call::AppInfo => Ok(self.info.clone()),
+            Call::ControllerPublicKey => self
+                .action_identity
+                .as_ref()
+                .map(|(_, key)| Value::String(key.clone()))
+                .ok_or(Problem::NotConnected),
+            Call::DeviceAction {
+                server,
+                code,
+                host_key,
+                resume,
+                action,
+            } => {
+                if req.id.is_none()
+                    || !self
+                        .action_identity
+                        .as_ref()
+                        .is_some_and(|(addr, _)| addr.eq_ignore_ascii_case(&server))
+                {
+                    return self.out.reply(req.id, Err(Problem::NotConnected));
+                }
+                while self.tasks.try_join_next().is_some() {}
+                if self.tasks.len() >= MAX_CONNECTING {
+                    return self.out.reply(req.id, Err(Problem::HostBusy));
+                }
+                let (svc, out) = (self.svc.clone(), self.out.clone());
+                self.tasks.spawn(async move {
+                    // Never retry after a lost acknowledgement. No desktop, media or clipboard.
+                    let result = svc.device_action(&code, &host_key, resume, action).await;
+                    out.reply(
+                        req.id,
+                        result.and_then(|status| {
+                            serde_json::to_value(status).map_err(Problem::failed)
+                        }),
+                    );
+                });
+                return;
+            }
             Call::WatchDevices {
                 generation,
                 devices,
@@ -1239,6 +1293,27 @@ mod tests {
     }
 
     #[test]
+    fn one_shot_device_requests() {
+        use airhand_proto::handshake::DeviceAction;
+        let mut v = json!({"id":1, "cmd":"deviceAction", "server":"example:1",
+            "hostKey":"ab".repeat(32), "code":"123456", "action":{"scheduleShutdown":30}});
+        let req: Request = serde_json::from_value(v.clone()).unwrap();
+        assert!(matches!(req.call, Call::DeviceAction {
+            action: DeviceAction::ScheduleShutdown(delay), .. } if delay.get() == 30));
+        for bad in [
+            json!({"scheduleShutdown":0}),
+            json!({"scheduleShutdown":1441}),
+            json!("run"),
+        ] {
+            v["action"] = bad;
+            assert!(serde_json::from_value::<Request>(v.clone()).is_err());
+        }
+        v["action"] = json!("restart");
+        v.as_object_mut().unwrap().remove("hostKey");
+        assert!(serde_json::from_value::<Request>(v).is_err());
+    }
+
+    #[test]
     fn parse_requests() {
         let r: Request = serde_json::from_value(json!({
             "id": 7, "cmd": "connect", "code": "123 456", "ch": 3, "audio": true, "clipboard": true,
@@ -1445,6 +1520,7 @@ mod tests {
         // 连不上的服务器：只会一直重试，不影响命令
         let link = Arc::new(LinkConfig::new("127.0.0.1:9", "", "test", "test").unwrap());
         let setup = Setup {
+            allow_device_actions: false,
             link,
             identity: Identity::generate(),
             info: json!({ "version": "1" }),
@@ -1530,6 +1606,7 @@ mod tests {
         };
         let link = Arc::new(LinkConfig::new("127.0.0.1:9", "", "test", "test").unwrap());
         let setup = Setup {
+            allow_device_actions: false,
             link,
             identity: Identity::generate(),
             info: json!({}),

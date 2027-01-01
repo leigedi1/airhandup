@@ -14,6 +14,8 @@ import type {
   Command,
   ConnectOptions,
   DevicePresence,
+  DeviceAction,
+  ActionStatus,
   FileEntry,
   FileError,
   Problem,
@@ -542,6 +544,14 @@ export class ConsoleLink {
         this.post({ t: "drop", id });
       },
     };
+  }
+
+  controllerPublicKey() {
+    return this.call<string>("controllerPublicKey");
+  }
+
+  deviceAction(server: string, code: string, hostKey: string, resume: ResumeToken | null, action: DeviceAction) {
+    return this.call<ActionStatus>("deviceAction", { server, code, hostKey, resume, action });
   }
 
   async connect(

@@ -61,6 +61,7 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         .with(|m| future::ready(Ok::<_, axum::Error>(to_axum(m))))
         .map(|m| m.map(from_axum));
     let setup = Setup {
+        allow_device_actions: false,
         link: app.link.clone(),
         identity: app.identity.clone(),
         // 界面语言由浏览器自己决定

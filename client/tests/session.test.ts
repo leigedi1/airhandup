@@ -2594,7 +2594,7 @@ test("被控端鼠标由视频显示，切回主控端后恢复本地指针", ()
 test("独立窗口不占主窗口的标签，最小化、切换焦点和关闭时保持各会话独立", () => {
   const store = loadStore(new Map(), { sameDevice });
   let focused = 0;
-  const separate = { hidden: false, focus() { focused++; } };
+  const separate = { hidden: false, focus() { focused++; }, close() {} };
   function make(id: string, sessionWindow?: typeof separate) {
     return {
       kind: "desktop", id, code: id, mode: "desktop", sessionWindow, server: "a:4433",

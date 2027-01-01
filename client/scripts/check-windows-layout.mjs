@@ -7,6 +7,7 @@ import { build } from "vite";
 // Build in memory. The fixture never starts a server or connects to an account.
 const { output } = await build({
   configFile: false,
+  define: { "import.meta.env.AIRHAND_ACCOUNT_URL": JSON.stringify("https://account.invalid") },
   logLevel: "error",
   oxc: { jsx: { runtime: "automatic" } },
   build: { write: false, target: "es2023" },
@@ -34,6 +35,7 @@ try {
     const contentType = types[file.fileName.split(".").at(-1)] ?? "application/octet-stream";
     return route.fulfill({ contentType, body: Buffer.from(file.code ?? file.source) });
   });
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
   await page.goto("http://localhost/index.html");
   const settle = () => page.evaluate(() =>
     new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -71,6 +73,8 @@ try {
     await page.locator(".uu-device-row-main").last().click();
     await page.locator(".uu-more-btn").click();
     await check(label + " device menu");
+    assert.ok(await page.locator(".uu-dropdown").evaluate(el => el.scrollHeight <= el.clientHeight + 1),
+      label + " desktop actions should fit");
     await page.keyboard.press("Escape");
     await page.locator(".uu-dropdown").waitFor({ state: "detached" });
     await page.locator(".uu-sidebar-add").click();
@@ -90,6 +94,9 @@ try {
     await page.evaluate(() => window.layout.store.patchDraft({ mode: "desktop", pairing: "" }));
   }
 
+  await checkDeviceActions(page);
+  await checkActionAuthorization(page);
+  await checkRemoteTabs(page, errors);
   await page.setViewportSize({ width: 780, height: 540 });
   await page.evaluate(() => {
     const { store, setLang } = window.layout;
@@ -108,7 +115,186 @@ try {
     await check("large text / " + section);
   }
   assert.deepEqual(errors, []);
-  console.log("Windows home, device menu, expanded connection form and settings layouts passed.");
+  console.log("Windows layouts, device operations, timer authorization and remote tab lifecycle passed.");
 } finally {
   await browser.close();
+}
+
+async function checkDeviceActions(page) {
+  const menu = page.locator(".uu-dropdown");
+  const dialog = page.locator(".device-action-dialog");
+  const actions = () => page.evaluate(() => window.layout.calls.map(args => args[4]));
+  const choose = async (op) => {
+    await page.locator(".uu-more-btn").click();
+    await menu.getByText(op, { exact: true }).click();
+    await dialog.waitFor();
+  };
+  await choose("关机");
+  await dialog.locator(".ghost-btn").click();
+  assert.deepEqual(await actions(), []);
+  for (const op of ["关机", "重启", "锁屏", "防窥", "定时关机", "定时关机"]) {
+    await choose(op);
+    if (op === "定时关机") {
+      if ((await actions()).length === 4) {
+        for (const value of ["0", "1441", "1.5"]) {
+          await dialog.locator("input").fill(value);
+          assert.ok(await dialog.locator(".primary-btn").isDisabled());
+        }
+        await dialog.locator("input").fill("25");
+      } else {
+        await dialog.locator(".text-btn").click();
+      }
+    }
+    await dialog.locator(".primary-btn").click();
+    await dialog.getByText("关闭", { exact: true }).click();
+  }
+  assert.deepEqual(await actions(), ["shutdown", "restart", "lockScreen", "privacyOn",
+    { scheduleShutdown: 25 }, "cancelShutdown"]);
+  assert.equal(await page.evaluate(() => window.layout.store.get().sessions.length), 0);
+}
+
+async function checkRemoteTabs(page, errors) {
+  const open = code => page.evaluate(code => window.layout.open(code), code);
+  const tabs = () => page.evaluate(() => window.layout.store.get().sessions.map(s =>
+    [s.code, s.foreground, s.interactive, s.mainVideo, s.screen.isConnected]));
+  const closing = () => page.evaluate(() => window.layout.disconnected);
+  const childReady = page.waitForEvent("popup", { timeout: 5000 });
+  await open("123456");
+  const child = await childReady;
+  child.setDefaultTimeout(4000);
+  child.on("pageerror", e => errors.push(e.message));
+  const strip = child.locator(".remote-tab");
+  await child.locator(".remote-tab.selected").waitFor();
+  await open("123457");
+  await strip.nth(1).waitFor();
+  assert.deepEqual(await tabs(), [
+    ["123456", false, false, "paused", false], ["123457", true, true, "active", true],
+  ]);
+  await open("123456");
+  assert.deepEqual(await page.evaluate(() => window.layout.clipboard.slice(-2)), [[123457, false], [123456, true]]);
+  assert.equal(await strip.count(), 2);
+  assert.equal(page.context().pages().length, 2);
+  assert.match(await child.locator(".remote-tab.selected").innerText(), /DESKTOP/);
+  await open("888888");
+  await page.locator("#connect-code").waitFor();
+  assert.equal(await page.locator("#connect-code").evaluate(el => el.value.replace(/\D/g, "")), "888888");
+  assert.equal(await strip.count(), 2, "pairing error must not close other tabs");
+  await child.locator(".uu-cc-trigger").click();
+  await child.locator(".uu-cc-menu-wrap").waitFor();
+  await child.keyboard.press("Escape");
+  await child.locator(".uu-cc-menu-wrap").waitFor({ state: "detached" });
+  await child.locator(".remote-add").click();
+  await page.locator("#connect-code").waitFor();
+  // Simulate the native fullscreen notification without depending on a desktop window manager.
+  const fullscreen = on => page.evaluate(on => {
+    window.layout.store.get().sessions[0].sessionWindow.applyFullscreenFlag(on);
+  }, on);
+  await fullscreen(true);
+  await child.locator(".addr-title.switcher").evaluate(el => el.click());
+  assert.equal(await child.locator(".session-menu .dd-item").count(), 2);
+  await child.locator(".session-menu .dd-item").last().evaluate(el => el.click());
+  assert.equal((await tabs())[1][1], true);
+  await fullscreen(false);
+  await strip.nth(1).locator(".remote-select").click();
+  assert.equal((await tabs())[1][1], true);
+  await strip.nth(1).locator(".remote-close").click();
+  assert.deepEqual(await closing(), [123457]);
+  assert.deepEqual(await tabs(), [["123456", true, true, "active", true]]);
+  for (const code of ["123458", "123459", "123460", "123461"]) await open(code);
+  await child.setViewportSize({ width: 480, height: 300 });
+  await child.locator(".remote-tab.selected").waitFor();
+  const width = await child.locator(".toolbar").evaluate(el => el.scrollWidth);
+  assert.ok(width <= 480, "frame buttons extend outside window: " + width);
+  assert.ok(await child.locator(".win-btn.close").isVisible());
+  await strip.first().locator(".remote-close").click();
+  assert.equal((await tabs()).at(-1)[0], "123461");
+  await page.evaluate(() => { void window.layout.open("999999"); });
+  await child.locator(".remote-tab.pending").waitFor();
+  await child.locator(".win-btn.close").click();
+  await page.evaluate(() => window.layout.finish());
+  assert.deepEqual(await tabs(), []);
+  assert.deepEqual((await closing()).sort(), [123456, 123457, 123458, 123459, 123460, 123461, 999999]);
+  assert.equal(await page.evaluate(() => window.layout.store.get().draft.busy), false);
+  const again = page.waitForEvent("popup", { timeout: 5000 });
+  await open("456789");
+  const second = await again;
+  second.setDefaultTimeout(4000);
+  await second.locator(".remote-tab.selected").waitFor();
+  await open("456790");
+  await second.locator(".remote-tab.selected").waitFor();
+  await second.locator(".remote-tab").first().locator(".remote-select").click();
+  await page.evaluate(() => { window.layout.clipboard.length = 0; });
+  await second.close();
+  await page.waitForFunction(() => !window.layout.store.get().sessions.length, null, { timeout: 3000 });
+  assert.deepEqual((await closing()).slice(-2).sort(), [456789, 456790]);
+  assert.deepEqual(await page.evaluate(() => window.layout.clipboard.filter(([, on]) => on)), [],
+    "closing the window must not activate a background clipboard");
+  const single = page.waitForEvent("popup", { timeout: 5000 });
+  await open("456791");
+  const last = await single;
+  last.setDefaultTimeout(4000);
+  const closed = last.waitForEvent("close");
+  await last.locator(".remote-close").click();
+  await closed;
+  assert.deepEqual(await tabs(), []);
+  assert.equal((await closing()).at(-1), 456791);
+  await page.evaluate(() => { window.layout.store.get().newWindow = false; });
+  await open("456792");
+  assert.equal(page.context().pages().length, 1);
+  assert.ok(await page.evaluate(() => {
+    const { store } = window.layout;
+    const s = store.get().sessions[0];
+    const ok = !s.sessionWindow && s.id === store.get().view;
+    store.remove(s.id);
+    return ok;
+  }));
+  await page.evaluate(() => { window.layout.store.get().newWindow = true; });
+}
+
+async function checkActionAuthorization(page) {
+  const results = await page.evaluate(async () => {
+    const { store, submitDeviceAction: run, accountStore, api } = window.layout;
+    const d = store.get().devices[0];
+    const savedKey = d.hostKey;
+    const original = api.deviceAction;
+    const fetch = window.fetch;
+    const calls = [], prepared = [];
+    let response = "cd".repeat(32);
+    const checks = [];
+    try {
+      api.deviceAction = async (...args) => { calls.push(args); return "accepted"; };
+      api.controllerPublicKey = async () => "ef".repeat(32);
+      window.fetch = async (url, init) => {
+        if (url !== "https://account.invalid/api/timer/prepare") throw new Error("wrong endpoint");
+        prepared.push(JSON.parse(init.body));
+        return Response.json({ hostKey: response });
+      };
+      accountStore.get().token = "local-test";
+      checks.push(!!await run(d, {scheduleShutdown: 15}) && !calls.length); // pinned key mismatch
+      d.hostKey = null;
+      checks.push(!!await run(d, "shutdown") && !calls.length);
+      checks.push(!await run(d, "cancelShutdown") && calls[0][2] === response && !d.hostKey);
+      checks.push(!await run(d, {scheduleShutdown: 10}) && calls[1][2] === response && !d.hostKey);
+      d.hostKey = savedKey;
+      api.deviceAction = async () => { throw {kind:"hostEnded"}; };
+      checks.push((await run(d, "restart")).includes("未收到确认"));
+      api.deviceAction = async () => "noTimer";
+      accountStore.get().token = "";
+      checks.push((await run(d, "cancelShutdown")).includes("没有定时"));
+      let finish;
+      api.deviceAction = () => new Promise(r => { finish = r; });
+      const first = run(d, "lockScreen");
+      checks.push((await run(d, "restart")).includes("处理中"));
+      finish("accepted");
+      checks.push(!await first);
+      return { checks, prepared: prepared.map(it => it.minutes) };
+    } finally {
+      d.hostKey = savedKey;
+      accountStore.get().token = "";
+      api.deviceAction = original;
+      window.fetch = fetch;
+    }
+  });
+  assert.deepEqual(results.prepared, [15, 0, 10]);
+  assert.ok(results.checks.every(Boolean), JSON.stringify(results));
 }

@@ -115,17 +115,14 @@ export class Popout {
     return win ? new Popout(label, win, title) : null;
   }
 
-  /** Use the whole window for a single session, with its own screen and toolbar. */
-  prepareSession(title: string): Promise<boolean> {
+  /** The shared remote window renders its own pending state and per-tab screens. */
+  prepareSession(): Promise<boolean> {
     return new Promise((resolve) => {
       this.onClosed = () => resolve(false);
       this.onReady = () => {
         this.onReady = null;
         this.root.classList.add("session-window");
-        this.host.replaceChildren();
-        this.host.className = "session-loading";
-        this.host.textContent = title;
-        this.root.replaceChildren(this.host);
+        this.root.replaceChildren();
         resolve(true);
       };
     });
@@ -293,7 +290,7 @@ export class Popout {
     if (this.closed) return;
     if (api.popouts) void api.popouts.focus(this.label).catch(() => this.win.focus());
     else this.win.focus();
-    if (this.ready) this.screen.focus({ preventScroll: true });
+    if (this.ready) this.focusScreen();
   }
 
   /** 进入 / 退出全屏（网页全屏 + 键盘锁定 + 窗口全屏）。要进入时在这个窗口里的点击里调用 */
@@ -305,7 +302,11 @@ export class Popout {
     if (this.closed) return;
     await api.popouts?.setFullscreen(this.label, on).catch(() => {});
     this.fsAt = performance.now();
-    this.screen.focus({ preventScroll: true });
+    this.focusScreen();
+  }
+
+  private focusScreen() {
+    this.root.querySelector<HTMLElement>(".remote-screen")?.focus({ preventScroll: true });
   }
 
   private applyFullscreenFlag(on: boolean) {

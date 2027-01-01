@@ -12,6 +12,7 @@ import { isDesktop, useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconPopIn, IconWarn } from "./Icons";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SystemShortcuts } from "./SystemShortcuts";
+import { RemoteTabs, RemoteFrameButtons } from "./RemoteTabs";
 import { SessionView } from "./SessionView";
 import { ApplicationStatus } from "./ApplicationPanel";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
@@ -20,8 +21,23 @@ import { RouteIndicator } from "./Route";
 /** 所有会话的弹出窗口里的界面 */
 export function Popouts() {
   const sessions = useStore((st) => st.sessions);
+  const remoteTab = useStore(st => st.remoteTab);
+  const opening = useStore(st => st.openingTab);
+  const active = sessions.filter(isDesktop).find(s => s.id === remoteTab);
+  const popup = active?.sessionWindow ?? opening?.popup;
+  useT();
   return (
     <>
+      {popup && !popup.closed && createPortal(
+        active ? <SessionView key={active.id} s={active} /> : (
+          <>
+            <header className="toolbar">
+              <RemoteTabs popup={popup} />
+              <RemoteFrameButtons popup={popup} />
+            </header>
+            <div className="session-loading">{t("common.connecting")}</div>
+          </>
+        ), popup.root, popup.label)}
       {sessions.filter(isDesktop).map((s) => (
         <SessionPopouts key={s.id} s={s} />
       ))}
@@ -32,11 +48,10 @@ export function Popouts() {
 function SessionPopouts({ s }: { s: RemoteSession }) {
   useSession(s);
   const title = useSessionTitle(s);
-  const popup = s.sessionWindow;
+  const popup = useStore(st => st.remoteTab === s.id ? s.sessionWindow : undefined);
   useEffect(() => popup?.setTitle(title), [popup, title]);
   return (
     <>
-      {popup && !popup.closed && createPortal(<SessionView s={s} />, popup.root, popup.label)}
       {s.popoutWindows.map(({ display, popout, gamePaused }) =>
         createPortal(
           <PopoutView s={s} p={popout} display={display} gamePaused={gamePaused} />,

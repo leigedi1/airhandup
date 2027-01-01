@@ -54,7 +54,7 @@ pub fn on_new_window(
         // 和控制台共用 WebView 的环境（Windows）、配置（macOS）、关联的 webview（Linux），界面才能访问它
         .window_features(features)
         .title("Airhandup")
-        .decorations(!application)
+        .decorations(!(application || cfg!(windows) && label.starts_with("popout-session-")))
         .min_inner_size(min_w, min_h)
         .visible(false)
         .disable_drag_drop_handler()
@@ -180,6 +180,15 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
     // 先挪过去再改大小：两个显示器的缩放不一样时，挪过去之后系统会按新的缩放改一次大小
     let _ = window.set_position(PhysicalPosition::new(x, y));
     let _ = window.set_size(PhysicalSize::new(w, h));
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SessionFrame {
+    Drag,
+    Minimize,
+    ToggleMaximize,
+    IsMaximized,
 }
 
 #[derive(serde::Deserialize)]

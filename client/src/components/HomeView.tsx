@@ -25,6 +25,8 @@ import { problemText } from "../lib/messages";
 import { matchPreset, PRESETS, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, selectedRelay, store, useStore, type Draft } from "../lib/store";
+import { DeviceActionDialog, type DeviceOperation } from "./DeviceActionDialog";
+import { OS } from "../lib/platform";
 import { FileTransfer } from "./FileTransfer";
 import { ConnectCard } from "./ConnectCard";
 import {
@@ -40,6 +42,9 @@ import {
   IconEye,
   IconInfo,
   IconLinux,
+  IconLock,
+  IconPower,
+  IconClock,
   IconMonitor,
   IconMore,
   IconPencil,
@@ -164,6 +169,10 @@ export function HomeView() {
   const draftError = useStore((s) => s.draft.error);
   const draftCode = useStore((s) => s.draft.code);
   const draftMode = useStore((s) => s.draft.mode);
+  // Device shortcuts can also require pairing. Show the existing form with the exact failed target.
+  useEffect(() => {
+    if (draftError && draftError.kind !== "hostBusy" && draftCode) setShowConnectForm(true);
+  }, [draftError, draftCode]);
 
   // 响应标题栏 "+" 或 Ctrl+T：切到控制码连接表单
   const lastFocusRef = useRef(homeFocus);
@@ -368,6 +377,7 @@ export function HomeView() {
             </div>
           ) : (
             <DeviceDetail
+              key={selectedDevice.server + "/" + selectedDevice.code}
               device={selectedDevice}
               online={desktops.has(selectedDevice.code) ? true : presence.get(selectedDevice.code)}
               session={desktops.get(selectedDevice.code)}
@@ -464,6 +474,11 @@ function DeviceDetail({
   const videoReady = !!codec;
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [operation, setOperation] = useState<DeviceOperation | null>(null);
+  const more = (op: DeviceOperation) => {
+    setMenuOpen(false);
+    setOperation(op);
+  };
   const [editing, setEditing] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -472,8 +487,18 @@ function DeviceDetail({
     setEditing(false);
   }, [device.server, device.code]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuOpen) return;
+    const menu = menuRef.current!.querySelector<HTMLElement>(".uu-dropdown")!;
+    const card = menu.closest<HTMLElement>(".uu-main-card")!;
+    const fit = () => {
+      const available = card.getBoundingClientRect().bottom - menu.getBoundingClientRect().top - 8;
+      menu.style.maxHeight = Math.max(120, Math.min(available, window.innerHeight - 150)) + "px";
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(card);
+    window.addEventListener("resize", fit);
     const close = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
     };
@@ -486,6 +511,8 @@ function DeviceDetail({
     window.addEventListener("pointerdown", close, true);
     window.addEventListener("keydown", escape);
     return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
       window.removeEventListener("pointerdown", close, true);
       window.removeEventListener("keydown", escape);
     };
@@ -495,6 +522,8 @@ function DeviceDetail({
   const platform = session?.hostPlatform ?? devicePlatform(device.os);
   const windowsOrMac = platform === "windows" || platform === "mac";
   const isComputer = platform !== "android" && platform !== "ios";
+  const actions = OS === "win" && api.kind === "desktop";
+  const power = actions && (windowsOrMac || platform === "linux");
   const lastUsed = relativeTime(device.lastUsed, Date.now(), getLang() === "zh" ? "zh-CN" : "en");
 
   const statusTone = online === true ? "online" : online === false ? "offline" : "muted";
@@ -510,6 +539,8 @@ function DeviceDetail({
 
   return (
     <div className="uu-detail">
+      {operation && <DeviceActionDialog device={device} initial={operation}
+        onClose={() => { setOperation(null); menuRef.current?.querySelector("button")?.focus(); }} />}
       <header className="uu-detail-head">
         <span className={`uu-status-pill ${statusTone}`}>
           <span className="dot" />
@@ -578,6 +609,14 @@ function DeviceDetail({
                 <IconCopy size={15} />
                 <span>{t("host.copyCode")} ({fmtCode(device.code)})</span>
               </button>
+              {actions && windowsOrMac && (
+                <button type="button" className="uu-dd-item toggle" role="switch"
+                  aria-checked={!!device.persistentPrivacy}
+                  onClick={() => more(device.persistentPrivacy ? "privacyOff" : "privacyOn")}>
+                  <span className="uu-dd-label"><IconShield size={15} />{t("deviceOp.privacy")}</span>
+                  <span className="switch" />
+                </button>
+              )}
               {windowsOrMac && (
                 <label className="uu-dd-item toggle">
                   <span className="uu-dd-label">
@@ -605,6 +644,31 @@ function DeviceDetail({
                     onChange={(e) => setAutoHostMute(device, e.target.checked)}
                   />
                 </label>
+              )}
+              {(power || (actions && platform === "android")) && (
+                <>
+                  <div className="uu-dd-sep" />
+                  <button type="button" className="uu-dd-item" onClick={() => more("lockScreen")}>
+                    <IconLock size={15} />{t("deviceOp.lockScreen")}
+                  </button>
+                  {power ? (
+                    <>
+                      <button type="button" className="uu-dd-item" onClick={() => more("shutdown")}>
+                        <IconPower size={15} />{t("deviceOp.shutdown")}
+                      </button>
+                      <button type="button" className="uu-dd-item" onClick={() => more("restart")}>
+                        <IconRefresh size={15} />{t("deviceOp.restart")}
+                      </button>
+                      <button type="button" className="uu-dd-item" onClick={() => more("scheduleShutdown")}>
+                        <IconClock size={15} />{t("deviceOp.scheduleShutdown")}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="uu-dd-item" onClick={() => more("powerMenu")}>
+                      <IconPower size={15} />{t("deviceOp.powerMenu")}
+                    </button>
+                  )}
+                </>
               )}
               <div className="uu-dd-sep" />
               <button

@@ -1282,6 +1282,22 @@ fn popout_focus(app: AppHandle, label: String) -> Result<(), Problem> {
 
 /// 关掉弹出窗口
 #[tauri::command]
+fn session_frame(app: AppHandle, label: String, action: popout::SessionFrame) -> Result<bool, Problem> {
+    use popout::SessionFrame::*;
+    let Some(w) = popout::window(&app, &label).filter(|_| label.starts_with("popout-session-")) else {
+        return Ok(false);
+    };
+    match action {
+        Drag => w.start_dragging(),
+        Minimize => w.minimize(),
+        IsMaximized => return w.is_maximized().map_err(Problem::failed),
+        ToggleMaximize if w.is_maximized().map_err(Problem::failed)? => w.unmaximize(),
+        ToggleMaximize => w.maximize(),
+    }.map_err(Problem::failed)?;
+    w.is_maximized().map_err(Problem::failed)
+}
+
+#[tauri::command]
 fn popout_close(app: AppHandle, label: String) -> Result<(), Problem> {
     match popout::window(&app, &label) {
         Some(w) => w.destroy().map_err(Problem::failed),
@@ -1487,6 +1503,7 @@ pub fn run() {
             popout_set_fullscreen,
             popout_fullscreen,
             popout_focus,
+            session_frame,
             popout_close,
             popout_app,
             devices_load,

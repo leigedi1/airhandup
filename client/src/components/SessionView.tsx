@@ -19,7 +19,7 @@ import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/mes
 import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
 import { SCALE_MODES, ZOOM_LEVELS, type RemoteSession } from "../lib/session";
-import { inConsole, store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
+import { inConsole, isDesktop, store, useSession, useSessionTitle, useStore, type Session } from "../lib/store";
 import {
   IconChevron,
   IconClipboard,
@@ -44,6 +44,7 @@ import { Popover } from "./Popover";
 import { SessionOverlay } from "./SessionOverlay";
 import { HudControls } from "./HudControls";
 import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
+import { RemoteTabs, RemoteFrameButtons } from "./RemoteTabs";
 import { SessionToolbar } from "./SessionToolbar";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
@@ -139,7 +140,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
   useSession(s);
   const owner = s.sessionWindow?.win ?? window;
   const immersive = useStore((st) => s.sessionWindow?.fullscreen ?? st.immersive);
-  const multi = useStore((st) => !s.sessionWindow && st.sessions.filter(inConsole).length > 1);
+  const multi = useStore(st => switcherSessions(st.sessions, s).length > 1);
   const consoleOpen = useStore((st) => st.controlCenterOpen);
   const [windowOpen, setWindowOpen] = useState(false);
   const controlCenterOpen = s.sessionWindow ? windowOpen : consoleOpen;
@@ -219,7 +220,12 @@ export function SessionView({ s }: { s: RemoteSession }) {
       )}
       {(immersive || s.sessionWindow) && (
         <SessionToolbar fullscreen={immersive}>
-          <div className="addr">
+          {s.sessionWindow && !immersive ? (
+            <>
+              <RemoteTabs popup={s.sessionWindow} active={s} />
+              {live && <SignalTimer s={s} />}
+            </>
+          ) : <div className="addr">
             {multi ? (
               <div className="menu-anchor addr-switch">
                 <button
@@ -241,7 +247,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </div>
             )}
             {live && <SignalTimer s={s} />}
-          </div>
+          </div>}
 
           <div className="tb-right">
             <SystemShortcuts s={s} screen={s.screen} fullscreen={immersive} />
@@ -283,15 +289,16 @@ export function SessionView({ s }: { s: RemoteSession }) {
             >
               {immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
             </button>
-            <button
+            {(!s.sessionWindow || immersive) && <button
               type="button"
               className="tb-btn icon danger"
               title={t("session.disconnect")}
               onClick={() => closeTab(s.id)}
             >
               <IconPower size={17} />
-            </button>
+            </button>}
           </div>
+          {s.sessionWindow && !immersive && <RemoteFrameButtons popup={s.sessionWindow} />}
         </SessionToolbar>
       )}
 
@@ -1066,8 +1073,14 @@ function privacyHint(s: RemoteSession): string {
   }
 }
 
+function switcherSessions(sessions: Session[], current: RemoteSession) {
+  return current.sessionWindow
+    ? sessions.filter(s => isDesktop(s) && s.sessionWindow === current.sessionWindow)
+    : sessions.filter(inConsole);
+}
+
 function SessionSwitcher({ current, onClose }: { current: RemoteSession; onClose: () => void }) {
-  const sessions = useStore((st) => st.sessions).filter(inConsole);
+  const sessions = switcherSessions(useStore((st) => st.sessions), current);
   return (
     <Popover className="dropdown left session-menu" onClose={onClose}>
       {sessions.map((x) => (

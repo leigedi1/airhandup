@@ -43,6 +43,7 @@ function windowFrame(): WindowFrame {
       return monitor && { width: monitor.size.width, height: monitor.size.height };
     },
     onMoved: (cb) => unlistenLater(w.onMoved(() => cb())),
+    focus: async () => { await w.unminimize(); await w.setFocus(); },
     minimize: () => w.minimize(),
     toggleMaximize: () => w.toggleMaximize(),
     isMaximized: () => w.isMaximized(),
@@ -66,6 +67,7 @@ function windowFrame(): WindowFrame {
 
 /** 弹出窗口（见 lib/popout.ts、src-tauri/src/popout.rs） */
 const popoutFrames: PopoutFrames = {
+  sessionFrame: (label, action) => invoke<boolean>("session_frame", { label, action }),
   app: (label, action) => invoke<void>("popout_app", { label, action }),
   setFullscreen: (label, on) => invoke<void>("popout_set_fullscreen", { label, on }),
   isFullscreen: (label) => invoke<boolean>("popout_fullscreen", { label }),

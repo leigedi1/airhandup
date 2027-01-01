@@ -412,6 +412,7 @@ export interface SavedDevice {
   swapCtrlCommand?: boolean;
   /** 新建远程桌面时请求防窥。实际状态、是否允许和防窥方式仍由对方决定。 */
   autoPrivacy?: boolean;
+  persistentPrivacy?: boolean;
   /** 新建远程桌面时请求静音对方的默认输出，不影响本机播放。 */
   autoHostMute?: boolean;
   /** 远程桌面的本地显示方式。默认适应窗口不记，原始大小是 100%。 */
@@ -774,7 +775,12 @@ export type Command =
   | { cmd: "terminalClose"; sid: number; term: number };
 
 /** 桌面版的弹出窗口（Tauri 窗口，按 label 找到它，见 src-tauri/src/popout.rs） */
+export type DeviceAction = "shutdown" | "restart" | "lockScreen" | "powerMenu" | "privacyOn" | "privacyOff"
+  | { scheduleShutdown: number } | "cancelShutdown";
+export type ActionStatus = "accepted" | "unavailable" | "failed" | "pairingRequired" | "noTimer";
+
 export interface PopoutFrames {
+  sessionFrame(label: string, action: "drag" | "minimize" | "toggleMaximize" | "isMaximized"): Promise<boolean>;
   app(label: string, action: AppWindowAction): Promise<void>;
   setFullscreen(label: string, on: boolean): Promise<void>;
   isFullscreen(label: string): Promise<boolean>;
@@ -790,7 +796,7 @@ export type AppWindowAction =
 /** sid、画面通道和文件请求编号都只在这一条连接内唯一。 */
 export type SessionLink = Pick<Backend,
   "view" | "connect" | "command" | "offerFiles" | "remoteList" | "remoteRead" | "remoteClose"
-  | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices">;
+  | "serverStatus" | "onServerStatus" | "onHostOnline" | "watchDevices" | "controllerPublicKey" | "deviceAction">;
 
 export interface SessionTarget {
   server: string;
@@ -802,6 +808,8 @@ export interface Backend {
   /** desktop = 桌面版（Tauri 窗口）；web = 网页版（浏览器） */
   readonly kind: "desktop" | "web";
   appInfo(): Promise<AppInfo>;
+  controllerPublicKey(): Promise<string>;
+  deviceAction(server: string, code: string, hostKey: string, resume: ResumeToken | null, action: DeviceAction): Promise<ActionStatus>;
   serverStatus(): Promise<ServerState>;
   /** 返回取消订阅的函数 */
   onServerStatus(cb: (s: ServerState) => void): () => void;
@@ -886,6 +894,7 @@ export interface Backend {
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */
 export interface WindowFrame {
+  focus(): Promise<void>;
   /** 不传 label 是控制台，传了是对应的弹出窗口。 */
   visibilityWindow(label?: string): Promise<VisibilityWindow | null>;
   /** 当前窗口所在显示器的物理像素，不受 WebView 缩放影响。 */

@@ -12,6 +12,7 @@ import { OS } from "./platform";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
 import { DEFAULT_PRESET, type PresetId } from "./presets";
 import type { DesktopMode, RemoteSession } from "./session";
+import type { Popout } from "./popout";
 import type { TerminalSession } from "./terminal";
 import { TOOLBAR_EDGES, type ToolbarEdge } from "./toolbar";
 
@@ -81,6 +82,9 @@ function idleRelay(r: Relay): RelayState {
 interface State {
   /** 顺序就是标签的顺序（桌面和终端都在里面） */
   sessions: Session[];
+  /** The remote window has its own selection even when the main window has focus. */
+  remoteTab?: string;
+  openingTab?: { popup: Popout; title: string };
   view: View;
   /** 控制台最小化或网页隐藏，只影响视频，不改变选中的标签。 */
   consoleHidden: boolean;
@@ -307,14 +311,19 @@ function set(patch: Partial<State>) {
 let focusedWindow: string | undefined;
 
 function syncVisibility() {
-  const owner = state.sessions.find(s => s.id === focusedWindow && isDesktop(s) && !s.sessionWindow?.hidden);
+  const owner = state.sessions.find(s => s.id === focusedWindow && s.id === state.remoteTab
+    && isDesktop(s) && s.sessionWindow && !s.sessionWindow.closed && !s.sessionWindow.hidden);
+  const foreground = owner ?? state.sessions.find(s => state.view === s.id);
+  // Release input resources on the old tab before handing them to the new tab.
   for (const s of state.sessions) {
+    if (s !== foreground) s.setForeground(false);
     if (isDesktop(s)) {
       const p = s.sessionWindow;
-      s.setVisible(!!p || state.view === "grid" || state.view === s.id, p ? p.hidden : state.consoleHidden);
+      const selected = p ? !p.closed && state.remoteTab === s.id : state.view === "grid" || state.view === s.id;
+      s.setVisible(selected, p ? p.hidden || !selected : state.consoleHidden);
     }
-    s.setForeground(owner ? owner === s : state.view === s.id);
   }
+  foreground?.setForeground(true);
 }
 
 export const inConsole = (s: Session) => !isDesktop(s) || !s.sessionWindow;
@@ -482,6 +491,7 @@ export const store = {
     if (consoleHidden !== state.consoleHidden) set({ consoleHidden });
   },
   syncVisibility,
+  setOpeningTab: (openingTab?: State["openingTab"]) => set({ openingTab }),
   focusWindow: (id?: string) => {
     if (id === focusedWindow) return;
     focusedWindow = id;
@@ -491,6 +501,9 @@ export const store = {
     if (view === "settings") return store.openSettings();
     const target = state.sessions.find((s) => s.id === view);
     if (target && isDesktop(target) && target.sessionWindow) {
+      if (target.sessionWindow.closed) return;
+      focusedWindow = target.id;
+      set({ remoteTab: target.id });
       target.sessionWindow.focus();
       return;
     }
@@ -591,6 +604,7 @@ export const store = {
     focusedWindow = detached ? s.id : undefined;
     set({
       sessions: [...state.sessions, s],
+      ...(detached && { remoteTab: s.id, openingTab: undefined }),
       view: detached ? "home" : s.id,
       draft: { ...emptyDraft(), preset: state.draft.preset, resolution: state.draft.resolution,
         mode: isDesktop(s) && (s.initialMode === "viewOnly" || s.extension) ? s.initialMode : "desktop" },
@@ -611,12 +625,20 @@ export const store = {
       ...state.recent.filter((r) => !sameDevice(r, s) || r.mode !== mode),
     ].slice(0, MAX_RECENT);
     let { view } = state;
-    if (focusedWindow === id) focusedWindow = undefined;
+    const popup = isDesktop(s) ? s.sessionWindow : undefined;
+    let remoteTab = state.remoteTab;
+    if (popup && remoteTab === id) {
+      const sibling = (x: Session) => isDesktop(x) && x.sessionWindow === popup;
+      remoteTab = popup.closed ? undefined
+        : (sessions.slice(idx).find(sibling) ?? sessions.slice(0, idx).reverse().find(sibling))?.id;
+    }
+    if (focusedWindow === id) focusedWindow = remoteTab;
     if (view === id || (view === "grid" && !sessions.filter(inConsole).some(isDesktop))) {
       view = sessions.slice(idx).find(inConsole)?.id ?? sessions.slice(0, idx).reverse().find(inConsole)?.id ?? "home";
     }
     const servers = activeLinks(state.servers, state.selectedServer, sessions);
-    set({ sessions, servers, view, recent, immersive: view === state.view ? state.immersive : false });
+    set({ sessions, servers, view, recent, remoteTab, immersive: view === state.view ? state.immersive : false });
+    if (popup && !remoteTab && state.openingTab?.popup !== popup && !popup.closed) popup.close();
   },
   /** 拖动标签：把会话移到第 `to` 个（只在会话之间排序） */
   move: (id: string, to: number) => {

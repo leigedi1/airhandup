@@ -206,6 +206,7 @@ export const IconToolbar = ({ edge, ...p }: P & { edge: ToolbarEdge }) =>
     <rect x="3" y="4" width="18" height="16" rx="2.5" />
     <path strokeWidth={2.5} d={{ top: "M8 8h8", bottom: "M8 16h8", left: "M7 9v6", right: "M17 9v6" }[edge]} />
   </>);
+export const IconClock = (p: P) => base(p, <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></>);
 export const IconPower = (p: P) => base(p, <path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0" />);
 export const IconRefresh = (p: P) =>
   base(p, <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />);

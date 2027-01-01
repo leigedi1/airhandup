@@ -2419,3 +2419,119 @@
 .peripheral-options .mode small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
 .peripheral-options .mode[aria-pressed="true"] { color: var(--primary); background: var(--hover); }
 .peripheral-options .shortcut-modes { min-width: 0; }
+
+/* Device actions use the same switch and modal palette as the other device controls. */
+.uu-dropdown > * { flex-shrink: 0; }
+@media (max-height: 699px) {
+  .uu-dropdown { gap: 0; padding: 4px; }
+  .uu-dd-item { min-height: 29px; padding-block: 3px; }
+  .uu-dd-sep { margin-block: 3px; }
+}
+.uu-dropdown [aria-checked="true"] .switch { background: #148bd8; }
+.uu-dropdown [aria-checked="true"] .switch::after { transform: translateX(18px); }
+.device-action-dialog {
+  background: var(--surface);
+  color: var(--text);
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  width: min(408px, 90vw);
+  max-height: 90dvh;
+  overflow: auto;
+  box-shadow: var(--shadow);
+}
+.device-action-dialog::backdrop { background: rgb(0 6 15 / .48); }
+.device-action-dialog h2 { margin: 0; font-size: 18px; }
+.device-action-dialog .action-device {
+  margin: 6px 0 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.device-action-dialog p { line-height: 1.6; margin: 12px 0 0; }
+.action-buttons, .timer-delay { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.action-buttons { margin-top: 20px; justify-content: flex-end; }
+.action-buttons .text-btn { margin-right: auto; }
+.action-buttons .primary-btn.destructive { background: #c43240; color: white; }
+.action-buttons .primary-btn.destructive:hover { background: #aa2032; }
+.timer-delay input {
+  width: 92px;
+  padding: 7px 10px;
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+/* One Windows title bar. Keep the frame buttons outside the scrolling tab strip. */
+.session-window .toolbar:not(.floating-bar) {
+  flex-flow: row nowrap;
+  min-height: 40px;
+  padding: 0 0 0 6px;
+  gap: 4px;
+  background: var(--sunken);
+}
+.session-window .toolbar:not(.floating-bar) .tb-right { flex-wrap: nowrap; }
+.remote-tabs, .remote-strip, .remote-tab, .remote-select {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.remote-tabs { flex: 1; align-self: stretch; }
+.remote-strip {
+  align-self: stretch;
+  align-items: flex-end;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 2px;
+}
+.remote-strip::-webkit-scrollbar { height: 3px; }
+.remote-strip::-webkit-scrollbar-thumb { background: var(--border-2); }
+.remote-tab {
+  flex: 0 1 188px;
+  width: 188px;
+  min-width: 108px;
+  height: 34px;
+  padding: 0 6px 0 10px;
+  color: var(--text-2);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+}
+.remote-tab:hover { background: var(--hover); }
+.remote-tab.selected {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+.remote-select { flex: 1; gap: 7px; height: 100%; font-size: 12px; padding: 0 5px 0 0; color: inherit; }
+.remote-select .spinner { width: 13px; height: 13px; }
+.remote-add, .remote-close {
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text-2);
+  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+}
+.remote-add { width: 28px; height: 28px; margin-inline: 4px; }
+.remote-close:hover, .remote-add:hover { background: var(--press); color: var(--text); }
+.remote-drag { flex: 1 0 32px; align-self: stretch; }
+@media (max-width: 760px) {
+  .session-window .toolbar:not(.floating-bar) .uu-cc-trigger span { display: none; }
+  .session-window .toolbar:not(.floating-bar) .win-btn { width: 32px; }
+  .session-window .toolbar:not(.floating-bar) .uu-timer { display: none; }
+}
+@media (max-width: 570px) {
+  .session-window .toolbar:not(.floating-bar) .uu-sig-anchor { display: none; }
+  .session-window .toolbar:not(.floating-bar) .tb-btn { padding-inline: 4px; width: 28px; min-width: 0; }
+  .remote-drag { flex-basis: 18px; }
+  .remote-tab { min-width: 92px; }
+}

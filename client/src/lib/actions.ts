@@ -7,7 +7,6 @@ import { pageFullscreen } from "./keyboard-lock";
 import { localScreen } from "./local-screen";
 import { OS } from "./platform";
 import { Popout } from "./popout";
-import { t } from "./i18n";
 import { RemoteSession, type DesktopMode } from "./session";
 import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
 import type { TerminalSession } from "./terminal";
@@ -27,6 +26,29 @@ export interface OpenOptions {
   /** 从已有会话开应用或重新打开标签时，沿用原服务器。 */
   server?: string;
   takeoverAccount?: string;
+}
+
+function remoteWindow() {
+  return store.get().sessions.filter(isDesktop).find(s => s.sessionWindow && !s.sessionWindow.closed)?.sessionWindow;
+}
+
+function configureRemoteWindow(popup: Popout) {
+  const tabs = () => store.get().sessions.filter(isDesktop).filter(s => s.sessionWindow === popup);
+  const active = () => tabs().find(s => s.id === store.get().remoteTab);
+  popup.onClosed = () => {
+    if (pending?.popup === popup) cancelConnect();
+    for (const tab of tabs()) store.remove(tab.id);
+  };
+  popup.onFocus = () => store.focusWindow(active()?.id);
+  popup.onVisibilityChange = () => store.syncVisibility();
+  popup.onResize = () => active()?.refreshLayout();
+  popup.onChange = () => { for (const tab of tabs()) tab.windowChanged(); };
+}
+
+function discardOpeningTab(popup?: Popout) {
+  if (!popup) return;
+  if (store.get().openingTab?.popup === popup) store.setOpeningTab();
+  if (remoteWindow() !== popup) popup.close();
 }
 
 function targetFor(opts: OpenOptions) {
@@ -81,18 +103,22 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   let s: RemoteSession;
   try {
     if (st.newWindow && api.kind === "desktop" && OS === "win" && mode !== "application") {
-      const popup = Popout.open(saved?.alias || saved?.name || devices.fmtCode(code), undefined, true);
+      const title = saved?.alias || saved?.name || devices.fmtCode(code);
+      let popup = remoteWindow();
+      if (!popup) {
+        popup = Popout.open(title, undefined, true) ?? undefined;
+        if (popup) {
+          attempt.popup = popup;
+          const ready = await popup.prepareSession();
+          if (pending !== attempt) return;
+          if (!ready || popup.closed) return cancelConnect();
+          configureRemoteWindow(popup);
+        }
+      }
       if (popup) {
         attempt.popup = popup;
-        const ready = await popup.prepareSession(t("common.connecting"));
-        if (pending !== attempt) return;
-        if (!ready) {
-          // A user closing the pending window cancels the attempt. A refused window falls back to the tab.
-          if (popup.win.closed) return cancelConnect();
-          attempt.popup = undefined;
-        } else {
-          popup.onClosed = () => { if (pending === attempt) cancelConnect(); };
-        }
+        store.setOpeningTab({ popup, title });
+        popup.focus();
       }
     }
     s = new RemoteSession(target, code, settings, saved, opts.pairing, mode, extension, attempt.popup);
@@ -105,16 +131,8 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   }
   if (pending !== attempt) return;
   pending = null;
-  if (s.sessionWindow) {
-    const popup = s.sessionWindow;
-    popup.root.replaceChildren();
-    popup.onClosed = () => store.remove(s.id);
-    popup.onFocus = () => store.focusWindow(s.id);
-    popup.onVisibilityChange = () => store.syncVisibility();
-    popup.onResize = () => s.refreshLayout();
-    popup.onChange = () => s.windowChanged();
-  }
   store.add(s);
+  s.sessionWindow?.focus();
   // 等对方上线的会话在连上时再记。
   if (s.sid !== null) rememberSession(s);
   s.onConnected = rememberSession;
@@ -162,8 +180,9 @@ function failConnect(e: unknown) {
   const attempt = pending;
   pending = null;
   attempt?.session?.dispose();
-  attempt?.popup?.close();
+  discardOpeningTab(attempt?.popup);
   store.patchDraft({ busy: false, error, pairing: "" });
+  if (attempt?.popup && store.get().view === "home") void api.frame?.focus().catch(() => window.focus());
 }
 
 /** 放弃主页上正在进行的连接 */
@@ -172,7 +191,7 @@ export function cancelConnect() {
   const { session, popup } = pending;
   pending = null;
   session?.dispose();
-  popup?.close();
+  discardOpeningTab(popup);
   store.patchDraft({ busy: false, error: null, pairing: "" });
 }
 
@@ -285,6 +304,11 @@ function rememberInputSettings(s: RemoteSession) {
 
 export const renameDevice = (id: devices.DeviceId, name: string) =>
   setDevices(devices.renameDevice(store.get().devices, id, name));
+export function rememberPrivacy(device: SavedDevice, persistentPrivacy: boolean) {
+  if (store.get().devices.some(d => devices.sameDevice(d, device) && d.hostKey === device.hostKey)) {
+    setDevices(devices.patchDevice(store.get().devices, device, { persistentPrivacy }));
+  }
+}
 export const setAutoPrivacy = (id: devices.DeviceId, autoPrivacy: boolean) =>
   setDevices(devices.patchDevice(store.get().devices, id, { autoPrivacy }));
 export const setAutoHostMute = (id: devices.DeviceId, autoHostMute: boolean) =>
@@ -372,6 +396,8 @@ export function allowClose(): boolean {
 export async function closeWindow() {
   store.setConfirm(null);
   // A file transfer may keep the webview alive after the user confirms disconnect.
+  cancelConnect();
+  remoteWindow()?.close();
   for (const session of store.get().sessions) store.remove(session.id);
   await preferencesSaved();
   await api.frame?.destroy();

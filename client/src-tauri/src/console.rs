@@ -210,6 +210,7 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
     info.server.clone_from(&choice.server);
     info.pinned = link.pinned();
     let setup = Setup {
+        allow_device_actions: cfg!(windows),
         link,
         identity,
         info: serde_json::to_value(info).unwrap_or_default(),
